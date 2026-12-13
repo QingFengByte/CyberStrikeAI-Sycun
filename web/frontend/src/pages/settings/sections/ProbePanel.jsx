@@ -94,15 +94,26 @@ function summarizeTest(t, payload) {
     ];
 }
 
-function summarizeContext(t, payload, fallbackWindow, fallbackSource) {
+function summarizeContext(t, payload, fallbackWindow, fallbackSource, isContextOnly = false) {
     const source = payload.context_source;
     const sourceKey = source?.replace(/^omlx_models_(?=max_model_len|context_length|max_context_length|context_window)/, 'openai_models_');
     const backend = payload.context_backend;
     const fallbackLabel = fallbackSource === 'configured'
         ? t('settingsProbe.windowConfigured', null, '手动配置')
         : t('settingsProbe.windowDefault', null, '默认值');
+    const summaryHead = isContextOnly
+        ? [
+            {
+                label: t('settingsProbe.result', null, '测试结果'),
+                value: payload.context_window
+                    ? <Tag color="green">{t('settingsProbe.contextDetected', null, '已检出窗口')}</Tag>
+                    : <Tag color="amber">{t('settingsProbe.contextUndetected', null, '未检出窗口')}</Tag>
+            },
+            { label: t('settingsBasic.model', null, '模型'), value: payload.model || '—' }
+        ]
+        : summarizeTest(t, payload);
     return [
-        ...summarizeTest(t, payload),
+        ...summaryHead,
         { label: t('settingsProbe.window', null, '上下文窗口'), value: payload.context_window || fallbackWindow || '—' },
         {
             label: t('settingsProbe.backend', null, '模型接口类型'),
@@ -176,12 +187,13 @@ function ProbeOutput({ state, defaultWindow, defaultWindowSource, model, onModel
     if (!payload.success) {
         return <Banner type="danger" bordered closeIcon={null} description={payload.error || t('settingsBasic.testFailed', null, '连接失败')} />;
     }
-    const fallbackWindow = !payload.context_window && !payload.context_runtime_unknown ? defaultWindow : 0;
+    const isContextOnly = key === 'context';
+    const fallbackWindow = !isContextOnly && !payload.context_window && !payload.context_runtime_unknown ? defaultWindow : 0;
     const warnings = (Array.isArray(payload.context_warnings) ? payload.context_warnings : [])
-        .filter(code => !fallbackWindow || code !== 'context_window_unknown');
+        .filter(code => isContextOnly || !fallbackWindow || code !== 'context_window_unknown');
     return (
         <div className="settings-probe-result">
-            <KeyValueList columns={3} items={summarizeContext(t, payload, fallbackWindow, defaultWindowSource)} />
+            <KeyValueList columns={3} items={summarizeContext(t, payload, fallbackWindow, defaultWindowSource, isContextOnly)} />
             {warnings.length > 0 && (
                 <Banner
                     type="warning"

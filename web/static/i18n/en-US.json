@@ -3253,6 +3253,8 @@
     "savedApplyFailed": "Channel configuration changes were saved. Applying them failed.",
     "retryApply": "Retry Apply",
     "result": "Test result",
+    "contextDetected": "Window detected",
+    "contextUndetected": "Window not detected",
     "latency": "Response latency",
     "milliseconds": "{{value}} ms",
     "window": "Context window",

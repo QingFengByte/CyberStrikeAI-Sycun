@@ -400,6 +400,34 @@ test.describe('model channel editing', () => {
         await expect(panel.getByRole('cell', { name: /实际可用上下文令牌数.*120000/ })).toBeVisible();
         await expect(panel.getByText('未检测到上下文窗口，请手动填写', { exact: true })).toHaveCount(0);
     });
+
+    test('context auto-detection surfaces metadata failures and missing context window warnings without claiming connection success', async ({ page, mockApi }) => {
+        const config = modelConfig();
+        mockApi.respond('GET', '/api/config', () => ({ json: config }));
+        mockApi.respond('POST', '/api/config/detect-context', { json: {
+            success: false,
+            model: 'primary-model',
+            error: '模型元数据接口返回 HTTP 503，无法自动检测上下文窗口，请检查服务状态或手动填写',
+            status_code: 503
+        } });
+        await page.goto('/static/app/#/settings?section=models');
+        const panel = (await ready(page)).locator('.settings-channel-panel');
+        const detect = panel.getByRole('button', { name: '自动检测', exact: true });
+        await detect.click();
+        await expect(panel.getByText(/HTTP 503/)).toBeVisible();
+        await expect(panel.getByText('连接成功', { exact: true })).toHaveCount(0);
+
+        mockApi.respond('POST', '/api/config/detect-context', { json: {
+            success: true,
+            model: 'primary-model',
+            context_backend: 'openai_compatible',
+            context_warnings: ['context_window_unknown']
+        } });
+        await detect.click();
+        await expect(panel.getByText('未检出窗口', { exact: true })).toBeVisible();
+        await expect(panel.getByText('未检测到上下文窗口，请手动填写', { exact: true })).toBeVisible();
+        await expect(panel.getByText('连接成功', { exact: true })).toHaveCount(0);
+    });
 });
 
 test('model configuration remains readable with view permission', async ({ page, mockApi }) => {

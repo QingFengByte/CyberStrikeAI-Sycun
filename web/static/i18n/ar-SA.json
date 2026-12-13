@@ -4866,7 +4866,9 @@
     "auditKeyRequiredPlaceholder": "مطلوب (لا يرث النموذج الرئيسي)",
     "saveAuditModel": "حفظ نموذج التدقيق",
     "auditModelSaved": "تم حفظ نموذج التدقيق",
-    "auditSavedApplyFailed": "تم حفظ نموذج التدقيق، لكن فشل تطبيق الإعدادات."
+    "auditSavedApplyFailed": "تم حفظ نموذج التدقيق، لكن فشل تطبيق الإعدادات.",
+    "contextDetected": "تم اكتشاف النافذة",
+    "contextUndetected": "لم يتم اكتشاف النافذة"
   },
   "updateUi": {
     "containerModeHint": "تعمل هذه النسخة في وضع حاوية Docker، حيث يتم تعطيل سحب الشيفرة المصدرية وإعادة البناء داخل الحاوية. قم بالترقية عبر سحب الصورة الجديدة أو إعادة بنائها (مثل: docker compose pull && docker compose up -d)، مع الاحتفاظ بوحدات التخزين والإعدادات تلقائيًا.",

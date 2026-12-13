@@ -934,6 +934,14 @@ func (c OpenAIConfig) IsDeepSeekOfficialEndpoint() bool {
 	return host == "api.deepseek.com"
 }
 
+func (c OpenAIConfig) IsOpenRouterEndpoint() bool {
+	if strings.EqualFold(strings.TrimSpace(c.Provider), "openrouter") {
+		return true
+	}
+	host := normalizedURLHost(c.BaseURL)
+	return host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai")
+}
+
 func normalizedURLHost(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -978,7 +986,7 @@ type OpenAIReasoningConfig struct {
 	// Mode: auto（默认）| on | off | default（与 auto 相同）。
 	// off 对已知支持 none 的官方 OpenAI 模型发送 reasoning_effort=none；DeepSeek profile 发送 thinking.type=disabled；其他服务保持省略推理字段。
 	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
-	// Effort: low | medium | high | max | xhigh；已知支持 none 的官方 OpenAI 模型另接受 none（等同关闭）。空表示不单独指定强度。
+	// Effort: minimal | low | medium | high | max | xhigh；已知支持 none 的官方 OpenAI 模型另接受 none（等同关闭）。空表示不单独指定强度。
 	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
 	// AllowClientReasoning 为 false 时忽略请求体 reasoning；nil 或未设置等同于 true。
 	AllowClientReasoning *bool `yaml:"allow_client_reasoning,omitempty" json:"allow_client_reasoning,omitempty"`

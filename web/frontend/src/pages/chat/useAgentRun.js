@@ -7,6 +7,19 @@ import { api, errorMessage, postStream } from '../../lib/http';
 import { toastSuccess, toastWarning } from '../../components/ui';
 import { PLAN_TOOL_NAMES, applyStreamEvent, createLiveState } from './stream';
 
+function isRunPersistedInPayload(live, payload) {
+    if (!payload) return false;
+    if (!live.error && !live.notice) return true;
+    if (!live.messageId) return false;
+    const messages = Array.isArray(payload.messages) ? payload.messages : [];
+    const match = messages.find(item => item && item.id === live.messageId);
+    if (!match) return false;
+    if (String(match.content || '').trim()) return true;
+    return Array.isArray(match.processDetails) && match.processDetails.some(detail =>
+        detail && (detail.eventType === 'error' || detail.eventType === 'cancelled' || detail.eventType === 'timeout')
+    );
+}
+
 export function useAgentRun({
     conversationRef,
     bindConversation,
@@ -56,6 +69,7 @@ export function useAgentRun({
         clearTaskSyncTimer();
         if (run.live.status === 'streaming') {
             run.live.status = run.live.error ? 'error' : 'done';
+            run.live.statusText = '';
             run.live.endedAt = Date.now();
         }
         flushLive(true);
@@ -63,17 +77,20 @@ export function useAgentRun({
         setSending(false);
         setLastEvents(run.live.events.slice(-80));
         const activeId = run.live.conversationId || conversationRef.current;
-        if (!activeId) {
+        const hasUnpersistedFailure = Boolean((run.live.error || run.live.notice) && !run.live.userMessageId && !run.live.messageId);
+        if (!activeId || hasUnpersistedFailure) {
             runRef.current = null;
             liveRef.current = null;
-            setLive(null);
+            if (!run.live.error && !run.live.notice) {
+                setLive(null);
+            }
             return;
         }
-        Promise.resolve(requestDetailReload?.(activeId, { silent: true })).then(payload => {
+        Promise.resolve(requestDetailReload?.(activeId, { silent: true, force: true })).then(payload => {
             if (runRef.current !== run) return;
-            if (payload) {
-                runRef.current = null;
-                liveRef.current = null;
+            runRef.current = null;
+            liveRef.current = null;
+            if (isRunPersistedInPayload(run.live, payload)) {
                 setLive(null);
             }
         });
@@ -141,6 +158,7 @@ export function useAgentRun({
             onError(error) {
                 if (run.markedFinished || runRef.current !== run) return;
                 run.live.status = 'error';
+                run.live.statusText = '';
                 run.live.error = errorMessage(error, t('chat.streamFailed', null, '流式连接失败'));
                 run.live.endedAt = Date.now();
                 finishRun(run);
@@ -148,6 +166,7 @@ export function useAgentRun({
             onClose() {
                 if (run.markedFinished || runRef.current !== run) return;
                 run.live.status = 'disconnected';
+                run.live.statusText = '';
                 run.live.endedAt = Date.now();
                 if (!run.stopRequested) {
                     run.live.notice = t('chat.streamEndedWithoutDone', null,

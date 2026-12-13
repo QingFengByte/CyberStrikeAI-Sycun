@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InMemoryCredentialStore, retryAssistantCall, type Model, type Api, type AssistantMessage, type ImageContent, type Message, type RetryPolicy } from "@earendil-works/pi-ai";
+import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import {
   createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager,
   type AgentSession, type ResourceLoader, type ToolDefinition,
@@ -317,9 +318,14 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
       const catalogModel = matchingModels.find(model => model.api === api) ??
         matchingModels.find(model => api === "openai-completions" && model.api === "openai-responses");
       const imageInput = config.imageInput ?? catalogModel?.input.includes("image") ?? false;
+      const isOpenRouter = config.provider?.trim().toLowerCase() === "openrouter" ||
+        (() => { try { const h = new URL(config.baseUrl).hostname.toLowerCase(); return h === "openrouter.ai" || h.endsWith(".openrouter.ai"); } catch { return false; } })();
+      const thinkingLevelMap = catalogModel?.thinkingLevelMap ??
+        (api === "openai-completions" && isOpenRouter ? { xhigh: "xhigh", max: "max" } : undefined);
       runtime.registerProvider(provider, {
       api, baseUrl: config.baseUrl, headers: config.headers,
       models: [{ id: config.id, name: config.id, api, reasoning: config.thinking !== "off" && !!config.thinking,
+        ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
         input: imageInput ? ["text", "image"] : ["text"], contextWindow: config.contextWindow || 128000, maxTokens: config.maxTokens || 16384, compat: config.compat,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
       });
@@ -339,13 +345,20 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
         } : message);
       }
       if (m.api === "openai-completions") messages = pairToolResults(messages);
-      return streamSimple(m, { ...context, messages }, {
+      let refusalText = "";
+      const upstream = streamSimple(m, { ...context, messages }, {
         ...options,
         transport: "sse",
         ...(m.api === "openai-completions" ? {
           fetch: withOpenAITextStreamCompatibility(options?.fetch ?? globalThis.fetch),
+          onProviderStreamEvent: async (chunk, currentModel) => {
+            await options?.onProviderStreamEvent?.(chunk, currentModel);
+            const refusal = (chunk as any)?.choices?.[0]?.delta?.refusal;
+            if (typeof refusal === "string" && refusal.length > 0) refusalText += refusal;
+          },
         } : {}),
         onPayload: async (original, currentModel) => {
+          refusalText = "";
           const transformed = (await options?.onPayload?.(original, currentModel)) ?? original;
           if (!transformed || typeof transformed !== "object") return transformed;
           const payload = { ...transformed, ...modelConfigs.get(currentModel.provider)?.extraFields } as Record<string, unknown>;
@@ -357,6 +370,32 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
         },
         onResponse: async (response, model) => { await options?.onResponse?.(response, model); await diagnostic.response(response); },
       });
+      if (m.api !== "openai-completions") return upstream;
+      const bridged = new AssistantMessageEventStream();
+      void (async () => {
+        for await (const event of upstream) {
+          if (event.type === "done" && refusalText.trim().length > 0) {
+            const hasVisibleOutput = event.message.content.some(block =>
+              block.type === "toolCall" || (block.type === "text" && block.text.trim().length > 0));
+            if (!hasVisibleOutput) {
+              const textBlock = { type: "text" as const, text: refusalText };
+              const contentIndex = event.message.content.push(textBlock) - 1;
+              bridged.push({ type: "text_start", contentIndex, partial: event.message });
+              bridged.push({ type: "text_delta", contentIndex, delta: refusalText, partial: event.message });
+              bridged.push({ type: "text_end", contentIndex, content: refusalText, partial: event.message });
+            }
+          } else if (event.type === "error" && refusalText.trim().length > 0) {
+            const detail = refusalText.trim();
+            const currentMsg = event.error.errorMessage ?? "";
+            if (!currentMsg.includes(detail)) {
+              event.error.errorMessage = currentMsg ? `${currentMsg}: ${detail}` : detail;
+            }
+          }
+          bridged.push(event);
+        }
+        bridged.end();
+      })();
+      return bridged;
     };
     let model = physical[0];
     if (physical.length > 1) {

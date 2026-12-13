@@ -373,18 +373,26 @@ export function applyStreamEvent(state, event) {
         case 'cancelled':
             state.status = 'cancelled';
             state.notice = str(event.message) || '任务已取消';
+            if (data.messageId) state.messageId = str(data.messageId);
+            if (data.conversationId) state.conversationId = str(data.conversationId);
+            state.statusText = '';
             state.endedAt = Date.now();
             break;
         case 'error':
             state.status = 'error';
             state.error = str(event.message) || '执行失败';
+            if (data.messageId) state.messageId = str(data.messageId);
+            if (data.conversationId) state.conversationId = str(data.conversationId);
+            state.statusText = '';
             state.endedAt = Date.now();
             break;
         case 'done':
             if (state.status === 'streaming') {
                 state.status = data.status === 'blocked' || state.finalizable === false ? 'blocked' : 'done';
             }
-            if (data.workflowStatus === 'awaiting_hitl') state.statusText = '工作流等待审批';
+            if (data.messageId) state.messageId = str(data.messageId);
+            if (data.conversationId) state.conversationId = str(data.conversationId);
+            state.statusText = data.workflowStatus === 'awaiting_hitl' ? '工作流等待审批' : '';
             state.endedAt = Date.now();
             break;
         default:

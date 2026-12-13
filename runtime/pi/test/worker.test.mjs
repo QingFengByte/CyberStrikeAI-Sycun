@@ -1137,3 +1137,20 @@ test("subagent tool usage is appended to session stats and metrics without enter
   assert.equal(usageEntries[0].note, "recon-agent");
   assert.equal(usageEntries[0].usage.totalTokens, 140);
 });
+
+test("structured delta.refusal is surfaced for stop and content_filter completions", { timeout: 30000 }, async t => {
+  const stopFixture = await startFixture(t, (_body, res) => {
+    sse(res, { role: "assistant", refusal: "I cannot assist with unauthorized testing." }, "stop");
+  });
+  const stopRun = await invoke(t, { ...request(stopFixture.url), tools: [] });
+  assert.equal(stopRun.result.status, "completed", stopRun.result.error);
+  assert.equal(stopRun.result.response, "I cannot assist with unauthorized testing.");
+
+  const filterFixture = await startFixture(t, (_body, res) => {
+    sse(res, { role: "assistant", refusal: "Blocked by safety policy" }, "content_filter");
+  });
+  const filterRun = await invoke(t, { ...request(filterFixture.url), retryMax: 1, retryMaxDelayMs: 50, tools: [] });
+  assert.equal(filterRun.result.status, "failed");
+  assert.match(filterRun.result.error, /content_filter/);
+  assert.match(filterRun.result.error, /Blocked by safety policy/);
+});

@@ -92,6 +92,13 @@ func ProviderExtraFields(oa *config.OpenAIConfig, client *ClientIntent) map[stri
 			fields["output_config"] = map[string]any{"effort": effortStringForAPI(e)}
 		}
 	default:
+		// Pi's openai-completions provider already sends OpenRouter's nested
+		// `reasoning: { effort }` object when baseUrl targets openrouter.ai.
+		// Injecting top-level `reasoning_effort` alongside `reasoning` causes
+		// OpenRouter to reject the request with HTTP 400.
+		if oa.IsOpenRouterEndpoint() {
+			return fields
+		}
 		e := effort
 		if mode == "on" && e == "" {
 			e = "medium"
@@ -155,7 +162,7 @@ func effectiveEffort(sr *config.OpenAIReasoningConfig, client *ClientIntent, all
 func normalizeEffort(s string) string {
 	e := strings.ToLower(strings.TrimSpace(s))
 	switch e {
-	case "low", "medium", "high", "max", "xhigh":
+	case "minimal", "low", "medium", "high", "max", "xhigh":
 		return e
 	default:
 		return ""

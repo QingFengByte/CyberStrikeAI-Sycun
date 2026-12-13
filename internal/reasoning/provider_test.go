@@ -23,11 +23,40 @@ func TestEffortStringForAPI_passthrough(t *testing.T) {
 }
 
 func TestNormalizeEffort_maxAndXhigh(t *testing.T) {
+	if normalizeEffort("minimal") != "minimal" {
+		t.Fatal("minimal not accepted")
+	}
 	if normalizeEffort("xhigh") != "xhigh" {
 		t.Fatal("xhigh not accepted")
 	}
 	if normalizeEffort("max") != "max" {
 		t.Fatal("max not accepted")
+	}
+}
+
+func TestProviderExtraFields_openRouterOmitsTopLevelReasoningEffort(t *testing.T) {
+	oa := &config.OpenAIConfig{
+		Provider: "openai_compatible",
+		BaseURL:  "https://openrouter.ai/api/v1",
+		Model:    "thinkingmachines/inkling-2-mini",
+		Reasoning: config.OpenAIReasoningConfig{
+			Profile: "openai_compat",
+			Mode:    "on",
+			Effort:  "minimal",
+			ExtraRequestFields: map[string]interface{}{
+				"vendor_option": true,
+			},
+		},
+	}
+	if got := ThinkingLevel(oa, nil); got != "minimal" {
+		t.Fatalf("ThinkingLevel=%q, want minimal", got)
+	}
+	got := ProviderExtraFields(oa, nil)
+	if _, exists := got["reasoning_effort"]; exists {
+		t.Fatalf("OpenRouter must not receive duplicate top-level reasoning_effort: %#v", got)
+	}
+	if got["vendor_option"] != true {
+		t.Fatalf("vendor option not preserved: %#v", got)
 	}
 }
 

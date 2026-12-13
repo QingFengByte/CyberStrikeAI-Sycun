@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -1536,8 +1537,25 @@ func (h *ConfigHandler) DetectContext(c *gin.Context) {
 		baseURL = "https://api.openai.com/v1"
 	}
 	info := probeModelContext(c.Request.Context(), req.Provider, baseURL, req.APIKey, req.Model, resolvedHeaders)
+	if info.ProbeFailed {
+		errMsg := "未能访问模型元数据接口，无法自动检测上下文窗口，请检查服务状态、Base URL 或手动填写"
+		if info.ProbeStatus > 0 {
+			errMsg = fmt.Sprintf("模型元数据接口返回 HTTP %d，无法自动检测上下文窗口，请检查服务状态或手动填写", info.ProbeStatus)
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"success":     false,
+			"model":       req.Model,
+			"error":       errMsg,
+			"status_code": info.ProbeStatus,
+		})
+		return
+	}
 	resp := gin.H{"success": true, "model": req.Model}
 	addModelContextToResponseWithConfigured(resp, info, req.ContextWindow, req.MaxTotalTokens, req.MaxCompletionTokens, req.ContextProfile)
+	if info.ContextWindow <= 0 && !info.RuntimeUnknown {
+		warnings, _ := resp["context_warnings"].([]string)
+		resp["context_warnings"] = dedupeContextWarnings(append([]string{modelmeta.WarningContextUnknown}, warnings...))
+	}
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -1625,9 +1643,19 @@ func (h *ConfigHandler) testOpenAI(c *gin.Context, req TestOpenAIRequest) {
 			Message string `json:"message"`
 		} `json:"error"`
 		Choices []struct {
-			Message struct {
-				Role    string `json:"role"`
-				Content string `json:"content"`
+			FinishReason       string `json:"finish_reason"`
+			NativeFinishReason string `json:"native_finish_reason"`
+			Error              *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+			Message *struct {
+				Role             string          `json:"role"`
+				Content          json.RawMessage `json:"content"`
+				Refusal          string          `json:"refusal"`
+				ReasoningContent string          `json:"reasoning_content"`
+				Reasoning        string          `json:"reasoning"`
+				ReasoningDetails json.RawMessage `json:"reasoning_details"`
+				ToolCalls        json.RawMessage `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
 	}
@@ -1662,6 +1690,19 @@ func (h *ConfigHandler) testOpenAI(c *gin.Context, req TestOpenAIRequest) {
 		})
 		return
 	}
+	for _, choice := range chatResp.Choices {
+		if choice.Error != nil {
+			message := strings.TrimSpace(choice.Error.Message)
+			if message == "" {
+				message = "The provider returned an error without a message."
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"error":   fmt.Sprintf("Model %q: %s", req.Model, message),
+			})
+			return
+		}
+	}
 
 	if len(chatResp.Choices) == 0 {
 		c.JSON(http.StatusOK, gin.H{
@@ -1674,6 +1715,49 @@ func (h *ConfigHandler) testOpenAI(c *gin.Context, req TestOpenAIRequest) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"error":   "API 响应格式不符合预期，请检查 Base URL 是否正确",
+		})
+		return
+	}
+	first := chatResp.Choices[0]
+	finishReason := strings.ToLower(strings.TrimSpace(first.FinishReason))
+	nativeReason := strings.ToLower(strings.TrimSpace(first.NativeFinishReason))
+	if finishReason == "error" || finishReason == "network_error" || nativeReason == "error" || nativeReason == "malformed_response" {
+		reason := strings.TrimSpace(first.FinishReason)
+		if reason == "" {
+			reason = strings.TrimSpace(first.NativeFinishReason)
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"error":   fmt.Sprintf("Model %q: generation failed (finish_reason=%s)", req.Model, reason),
+		})
+		return
+	}
+	msg := first.Message
+	hasMessageFields := msg != nil && (strings.TrimSpace(msg.Role) != "" ||
+		(len(msg.Content) > 0 && string(msg.Content) != "null") ||
+		strings.TrimSpace(msg.Refusal) != "" ||
+		strings.TrimSpace(msg.ReasoningContent) != "" ||
+		strings.TrimSpace(msg.Reasoning) != "" ||
+		(len(msg.ReasoningDetails) > 0 && string(msg.ReasoningDetails) != "null") ||
+		(len(msg.ToolCalls) > 0 && string(msg.ToolCalls) != "null"))
+	if !hasMessageFields {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"error":   "API 响应缺少有效的 choices[0].message 字段，请检查 Base URL 或服务商兼容性",
+		})
+		return
+	}
+	refusal := strings.TrimSpace(msg.Refusal)
+	if finishReason == "content_filter" || nativeReason == "content_filter" || refusal != "" {
+		detail := refusal
+		if detail == "" {
+			detail = "finish_reason=content_filter"
+		} else if finishReason == "content_filter" || nativeReason == "content_filter" {
+			detail = "content_filter: " + detail
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"error":   fmt.Sprintf("Model %q: %s", req.Model, detail),
 		})
 		return
 	}

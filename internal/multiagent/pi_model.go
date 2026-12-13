@@ -33,7 +33,11 @@ func piModelConfig(oa config.OpenAIConfig, intent *reasoning.ClientIntent, conve
 	}
 	base := strings.TrimRight(strings.TrimSpace(oa.BaseURL), "/")
 	if base == "" {
-		base = piDefaultBaseURL(api)
+		if provider == "openrouter" {
+			base = "https://openrouter.ai/api/v1"
+		} else {
+			base = piDefaultBaseURL(api)
+		}
 	}
 	headers := map[string]string{}
 	for key, value := range oa.Headers {

@@ -38,6 +38,8 @@ type ContextInfo struct {
 	RuntimeSlots   int      `json:"context_slots,omitempty"`
 	RuntimeUnknown bool     `json:"context_runtime_unknown,omitempty"`
 	Warnings       []string `json:"context_warnings,omitempty"`
+	ProbeFailed    bool     `json:"-"`
+	ProbeStatus    int      `json:"-"`
 }
 
 // IsLocalBackend requires a recognizable inference-server response.
@@ -62,7 +64,7 @@ func DetectContext(ctx context.Context, baseURL, model, apiKey string, client *h
 	}
 	parsed, err := parseBaseURL(baseURL)
 	if err != nil {
-		return ContextInfo{Warnings: []string{WarningContextUnknown}}
+		return ContextInfo{ProbeFailed: true, Warnings: []string{WarningContextUnknown}}
 	}
 	base := strings.TrimSuffix(parsed.String(), "/")
 	model = strings.TrimSpace(model)
@@ -366,7 +368,7 @@ func detectOpenAICompatible(ctx context.Context, client *http.Client, base, mode
 	}
 	status, err := probeJSON(ctx, client, http.MethodGet, strings.TrimRight(base, "/")+"/models", apiKey, nil, &list)
 	if err != nil || status != http.StatusOK {
-		return ContextInfo{Backend: BackendOpenAICompatible, Warnings: []string{WarningContextUnknown}}
+		return ContextInfo{Backend: BackendOpenAICompatible, ProbeFailed: true, ProbeStatus: status, Warnings: []string{WarningContextUnknown}}
 	}
 	info := ContextInfo{Backend: BackendOpenAICompatible}
 	chosen := -1

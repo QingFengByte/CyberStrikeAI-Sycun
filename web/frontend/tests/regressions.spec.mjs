@@ -151,6 +151,35 @@ test('chat warns when the stream closes before completion', async ({ page, mockA
     expect(mockApi.writes().map(({ method, path }) => ({ method, path }))).toEqual([{ method: 'POST', path: '/api/agent/stream' }]);
 });
 
+test('chat retains unpersisted stream errors and clears stale generating status text', async ({ page, mockApi }) => {
+    mockApi.respond('GET', '/api/agent-loop/tasks', { json: { tasks: [] } });
+    mockApi.respond('POST', '/api/agent/stream', { status: 503, json: { error: '上游模型网关 503 不可用' } });
+    const newChat = await visit(page, 'chat');
+    await newChat.getByRole('textbox', { name: label('chat.composerLabel', '对话内容') }).fill('新会话请求');
+    await newChat.getByRole('button', { name: /发送$/ }).click();
+    await expect(newChat.locator('.chat-msg-live .chat-live-error')).toContainText('上游模型网关 503 不可用');
+    await expect(newChat.locator('.chat-msg-live .chat-live-status')).toHaveCount(0);
+
+    const conversation = mockEmptyConversation(mockApi);
+    conversation.messages = [
+        { id: 'u-1', role: 'user', content: '首轮消息', createdAt: '2026-12-13T10:00:00Z' },
+        { id: 'a-1', role: 'assistant', content: '首轮回复', createdAt: '2026-12-13T10:00:02Z' }
+    ];
+    mockApi.respond('POST', '/api/agent/stream', {
+        contentType: 'text/event-stream; charset=utf-8',
+        body: [
+            `data: ${JSON.stringify({ type: 'response_start', data: { conversationId: conversation.id } })}`,
+            `data: ${JSON.stringify({ type: 'error', message: '提供方在流式阶段拒绝了请求' })}`
+        ].join('\n\n') + '\n\n'
+    });
+    const existing = await visit(page, `chat?conversation=${conversation.id}`);
+    await existing.getByRole('textbox', { name: label('chat.composerLabel', '对话内容') }).fill('第二轮失败请求');
+    await existing.getByRole('button', { name: /发送$/ }).click();
+    await expect(existing.locator('.chat-msg-live .chat-live-error')).toHaveText('提供方在流式阶段拒绝了请求');
+    await expect(existing.locator('.chat-msg-live .chat-live-status')).toHaveCount(0);
+    await expect(existing.getByText('第二轮失败请求', { exact: true })).toBeVisible();
+});
+
 test.describe('chat composer projects', () => {
     test('binds and unbinds an existing empty conversation without losing its draft or sending during save', async ({ page, mockApi }) => {
         const conversation = mockEmptyConversation(mockApi);

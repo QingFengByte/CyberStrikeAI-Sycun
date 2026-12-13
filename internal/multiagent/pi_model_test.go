@@ -150,3 +150,38 @@ func TestPiCompatibleReasoningUsesSystemMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestPiOpenRouterModelConfigAndStructuredRefusal(t *testing.T) {
+	oa := config.OpenAIConfig{
+		Provider: "openrouter",
+		Model:    "thinkingmachines/inkling-2-mini",
+		Reasoning: config.OpenAIReasoningConfig{
+			Mode:    "on",
+			Effort:  "minimal",
+			Profile: "openai_compat",
+		},
+	}
+	model := piModelConfig(oa, nil, "")
+	if model.BaseURL != "https://openrouter.ai/api/v1" || model.Thinking != "minimal" {
+		t.Fatalf("unexpected OpenRouter model config: %+v", model)
+	}
+	if _, dup := model.ExtraFields["reasoning_effort"]; dup {
+		t.Fatalf("OpenRouter extraFields must omit conflicting reasoning_effort: %+v", model.ExtraFields)
+	}
+
+	cfg := piTestConfig(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		_, _ = w.Write([]byte("data: {\"id\":\"ref-1\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"refusal\":\"Safety policy declined this request.\"},\"finish_reason\":null}]}\n\n"))
+		_, _ = w.Write([]byte("data: {\"id\":\"ref-1\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	cfg.OpenAI.BaseURL = server.URL + "/v1"
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	result, err := RunSingleAgent(ctx, cfg, &cfg.MultiAgent, piTestAgent(cfg, nil), nil, zap.NewNop(), "", "", "Pen test exampleurl.com", nil, nil, nil, nil, "")
+	if err != nil || result == nil || result.Response != "Safety policy declined this request." {
+		t.Fatalf("expected structured refusal text preserved in RunResult, got result=%+v err=%v", result, err)
+	}
+}
