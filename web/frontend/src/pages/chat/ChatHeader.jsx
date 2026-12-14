@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, SideSheet, Space, Tag, Typography } from '@douyinfe/semi-ui';
-import { IconArticle, IconMenu, IconRefresh } from '@douyinfe/semi-icons';
+import { IconArticle, IconFolder, IconMenu, IconRefresh } from '@douyinfe/semi-icons';
 import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
 import { EvidencePanel } from '../evidence';
@@ -15,7 +15,7 @@ const MODE_TAG = {
 };
 
 export default function ChatHeader({
-    conversation, mode, hitlCount, conversationId, narrow, onToggleSidebar, onRefresh
+    conversation, mode, hitlCount, conversationId, narrow, onToggleSidebar, onRefresh, projectName
 }) {
     const t = useT();
     const { hasPermission } = useAuth();
@@ -27,7 +27,16 @@ export default function ChatHeader({
         <header className="chat-header">
             <div className="chat-header-main">
                 <div className="chat-header-heading">
-                    <Title heading={3} className="chat-header-title" title={title}>{title}</Title>
+                    <div className="chat-header-path" title={`${projectName ? `${projectName} / ` : ''}${title}`}>
+                        <IconFolder aria-hidden="true" className="chat-header-path-icon" />
+                        {projectName && (
+                            <>
+                                <span className="chat-header-project">{projectName}</span>
+                                <span className="chat-header-sep" aria-hidden="true">/</span>
+                            </>
+                        )}
+                        <Title heading={3} className="chat-header-title chat-header-title-text" title={title}>{title}</Title>
+                    </div>
                     <Space spacing={6} wrap className="chat-header-tags">
                         {conversation?.pinned && <Tag size="small" color="amber">{t('chat.pinned', null, '已置顶')}</Tag>}
                         <Tag size="small" color={modeTag.color}>{t(modeTag.key, null, modeTag.label)}</Tag>
@@ -38,11 +47,6 @@ export default function ChatHeader({
                         )}
                     </Space>
                 </div>
-                <Text type="tertiary" size="small" className="chat-header-description">
-                    {conversationId
-                        ? t('chat.conversationHint', null, '会话历史与工具执行过程会自动落库')
-                        : t('chat.newConversationHint', null, '输入内容即可创建新对话')}
-                </Text>
             </div>
             <Space spacing={8} wrap className="chat-header-actions">
                 {narrow && (

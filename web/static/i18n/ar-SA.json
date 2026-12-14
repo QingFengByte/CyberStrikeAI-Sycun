@@ -803,6 +803,10 @@
     "generatedFromFact": "مُولّدة من حقيقة المشروع {{factKey}}"
   },
   "chat": {
+    "runningBadge": "قيد التشغيل",
+    "runningShort": "يعمل",
+    "unreadBadge": "تحديثات غير مقروءة",
+    "unreadShort": "غير مقروء",
     "chooseWorkspace": "اختر مساحة عمل المحادثة",
     "reasoningOverrideBlocked": "تستخدم هذه القناة مستوى الاستدلال المحدد في إعدادات النظام.",
     "defaultWorkspace": "مساحة العمل الافتراضية",

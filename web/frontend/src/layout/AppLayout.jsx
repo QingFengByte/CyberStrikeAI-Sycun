@@ -53,7 +53,7 @@ function buildNavItems(tree, t, hasPermission, hasAnyPermission) {
         .filter(Boolean);
 }
 
-function ThemeMenu() {
+function ThemeMenu({ position = 'bottomRight' }) {
     const { preference, setPreference } = useTheme();
     const t = useT();
     const options = [
@@ -65,7 +65,7 @@ function ThemeMenu() {
     return (
         <Dropdown
             trigger="click"
-            position="bottomRight"
+            position={position}
             menu={options.map(option => ({
                 node: 'item',
                 name: option.label,
@@ -78,12 +78,12 @@ function ThemeMenu() {
     );
 }
 
-function LanguageMenu() {
+function LanguageMenu({ position = 'bottomRight' }) {
     const { lang, setLanguage } = useI18n();
     return (
         <Dropdown
             trigger="click"
-            position="bottomRight"
+            position={position}
             menu={LANGUAGES.map(item => ({
                 node: 'item',
                 name: item.label,
@@ -96,7 +96,7 @@ function LanguageMenu() {
     );
 }
 
-function NotificationsBell({ navigate }) {
+function NotificationsBell({ navigate, position = 'bottomRight' }) {
     const t = useT();
     const [items, setItems] = useState([]);
     const [pending, setPending] = useState(0);
@@ -189,7 +189,7 @@ function NotificationsBell({ navigate }) {
     );
 
     return (
-        <Popover content={content} trigger="click" position="bottomRight" visible={visible} onVisibleChange={setVisible}>
+        <Popover content={content} trigger="click" position={position} visible={visible} onVisibleChange={setVisible}>
             <Badge count={pending || null} overflowCount={99} type="danger">
                 <Button theme="borderless" type="tertiary" icon={<IconBell />} aria-label={t('notifications.title', null, '通知')} />
             </Badge>
@@ -197,7 +197,7 @@ function NotificationsBell({ navigate }) {
     );
 }
 
-function UserMenu({ navigate }) {
+function UserMenu({ navigate, position = 'bottomRight' }) {
     const { user, logout, refresh } = useAuth();
     const t = useT();
     const [alertsOpen, setAlertsOpen] = useState(false);
@@ -224,7 +224,7 @@ function UserMenu({ navigate }) {
         <>
             <Dropdown
                 trigger="click"
-                position="bottomRight"
+                position={position}
                 menu={[
                         { node: 'title', name: user?.display_name || user?.username || 'admin' },
                         {
@@ -360,11 +360,48 @@ export default function AppLayout() {
             </div>
             {!mobile && (
                 <div className="cs-nav-footer">
-                    <Button theme="borderless" type="tertiary" block icon={compact ? <IconChevronRight /> : <IconChevronLeft />}
+                    {compact ? (
+                        <Popover
+                            trigger="click"
+                            position="rightBottom"
+                            content={(
+                                <div className="cs-nav-footer-flyout">
+                                    <NotificationsBell navigate={navigate} position="rightBottom" />
+                                    <LanguageMenu position="rightBottom" />
+                                    <ThemeMenu position="rightBottom" />
+                                    <UserMenu navigate={navigate} position="rightBottom" />
+                                </div>
+                            )}
+                        >
+                            <Button
+                                theme="borderless"
+                                type="tertiary"
+                                className="cs-nav-compact-account"
+                                aria-label={t('auth.userMenu', null, '用户菜单')}
+                                title={t('auth.userMenu', null, '用户菜单')}
+                            >
+                                <Avatar size="extra-small" color="blue">
+                                    {(session?.user?.display_name || session?.user?.username || 'A').slice(0, 1).toUpperCase()}
+                                </Avatar>
+                            </Button>
+                        </Popover>
+                    ) : (
+                        <div className="cs-nav-footer-actions">
+                            <NotificationsBell navigate={navigate} position="topLeft" />
+                            <LanguageMenu position="topLeft" />
+                            <ThemeMenu position="topLeft" />
+                            <UserMenu navigate={navigate} position="topLeft" />
+                        </div>
+                    )}
+                    <Button
+                        className="cs-nav-collapse"
+                        theme="borderless"
+                        type="tertiary"
+                        icon={compact ? <IconChevronRight /> : <IconChevronLeft />}
                         aria-label={t(compact ? 'nav.expand' : 'nav.collapse', null, compact ? '展开菜单' : '收起菜单')}
-                        onClick={toggleCollapsed}>
-                        {!compact && t('nav.collapse', null, '收起菜单')}
-                    </Button>
+                        title={t(compact ? 'nav.expand' : 'nav.collapse', null, compact ? '展开菜单' : '收起菜单')}
+                        onClick={toggleCollapsed}
+                    />
                 </div>
             )}
         </div>
@@ -391,24 +428,24 @@ export default function AppLayout() {
                 </SideSheet>
             )}
             <div className="cs-main">
-                <header className="cs-header">
-                    <div className="cs-header-left">
-                        {mobile && (
+                {mobile && (
+                    <header className="cs-header">
+                        <div className="cs-header-left">
                             <Button theme="borderless" icon={<IconMenu />} onClick={() => setDrawerOpen(true)} aria-label={t('common.expandPanel', null, '展开面板')} />
-                        )}
-                        <Breadcrumb className="cs-header-crumb" compact={false}>
-                            <Breadcrumb.Item onClick={() => navigate('/dashboard')}>{t('nav.groupWorkspace', null, '工作台')}</Breadcrumb.Item>
-                            {parentTitle && <Breadcrumb.Item>{parentTitle}</Breadcrumb.Item>}
-                            <Breadcrumb.Item>{title}</Breadcrumb.Item>
-                        </Breadcrumb>
-                    </div>
-                    <Space className="cs-header-actions" spacing={4}>
-                        <NotificationsBell navigate={navigate} />
-                        <LanguageMenu />
-                        <ThemeMenu />
-                        <UserMenu navigate={navigate} />
-                    </Space>
-                </header>
+                            <Breadcrumb className="cs-header-crumb" compact={false}>
+                                <Breadcrumb.Item onClick={() => navigate('/dashboard')}>{t('nav.groupWorkspace', null, '工作台')}</Breadcrumb.Item>
+                                {parentTitle && <Breadcrumb.Item>{parentTitle}</Breadcrumb.Item>}
+                                <Breadcrumb.Item>{title}</Breadcrumb.Item>
+                            </Breadcrumb>
+                        </div>
+                        <Space className="cs-header-actions" spacing={4}>
+                            <NotificationsBell navigate={navigate} position="bottomRight" />
+                            <LanguageMenu position="bottomRight" />
+                            <ThemeMenu position="bottomRight" />
+                            <UserMenu navigate={navigate} position="bottomRight" />
+                        </Space>
+                    </header>
+                )}
                 <main className={`cs-content ${pageId === 'chat' ? 'cs-content-workspace' : ''}`} id="main-content">
                     <Outlet context={{ navigate, pageId, mobile }} />
                 </main>

@@ -320,6 +320,7 @@ test('navigation: four Semi groups, parent expansion, child selection and collap
     await button(sidebar, label('nav.collapse', '收起菜单')).click();
     await expect(page.locator('.cs-shell')).toHaveClass(/is-collapsed/);
     await expect(version).toBeHidden();
+    await expect(sidebar.locator('.cs-nav-footer button:visible')).toHaveCount(2);
     await expect.poll(async () => (await sidebar.boundingBox()).width).toBeLessThan(wide.width);
     await page.reload();
     await ready(page);
@@ -488,7 +489,7 @@ test('theme: menu switches dark/light, actual primary colors, reload preserves p
         ['dark', label('theme.dark', '暗色'), '#81a7ff', 'rgb(129, 167, 255)'],
         ['light', label('theme.light', '浅色'), '#3266e3', 'rgb(50, 102, 227)']
     ]) {
-        await button(page.locator('.cs-header'), current).click();
+        await button(page.locator('.cs-nav-footer'), current).click();
         await page.getByRole('menuitem', { name, exact: true }).click();
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         await expect(page.locator('body')).toHaveAttribute('theme-mode', theme);
@@ -499,7 +500,7 @@ test('theme: menu switches dark/light, actual primary colors, reload preserves p
         await ready(page);
         await expect(page.locator('html')).toHaveAttribute('data-theme-preference', theme);
         await expect(page.locator('body')).toHaveAttribute('theme-mode', theme);
-        await expect(button(page.locator('.cs-header'), name)).toBeVisible();
+        await expect(button(page.locator('.cs-nav-footer'), name)).toBeVisible();
         await screenshot(page, testInfo, `dashboard-${theme}`);
         current = name;
     }
@@ -1244,7 +1245,7 @@ test('deep assessment: graph label color follows the theme with the graph open',
     await expect(nodeLabel).toHaveCSS('color', 'rgb(25, 36, 56)');
     const reads = mockApi.calls('GET', `${path}/graph`).length;
 
-    await button(page.locator('.cs-header'), label('theme.system', '跟随系统')).click();
+    await button(page.locator('.cs-nav-footer'), label('theme.system', '跟随系统')).click();
     await page.getByRole('menuitem', { name: label('theme.dark', '暗色'), exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(nodeLabel).toHaveCSS('color', 'rgb(232, 237, 246)');

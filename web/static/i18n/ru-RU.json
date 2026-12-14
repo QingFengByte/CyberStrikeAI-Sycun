@@ -816,6 +816,10 @@
     "generatedFromFact": "Создано из факта проекта {{factKey}}"
   },
   "chat": {
+    "runningBadge": "Выполняется",
+    "runningShort": "В работе",
+    "unreadBadge": "Есть непрочитанные обновления",
+    "unreadShort": "Новое",
     "chooseWorkspace": "Выберите рабочую область диалога",
     "reasoningOverrideBlocked": "Этот канал использует уровень рассуждения из системных настроек.",
     "defaultWorkspace": "Рабочая область по умолчанию",

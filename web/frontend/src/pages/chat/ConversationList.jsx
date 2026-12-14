@@ -12,12 +12,39 @@ import { useI18n, useT } from '../../lib/i18n';
 import { formatProjectOptionLabel } from '../../lib/project-options';
 import { formatDateTime } from '../../lib/format';
 import { downloadConversationMarkdown } from './conversation-markdown';
+import { FINAL_TASK_STATUSES } from './ActiveTasksBar';
 
 const { Text } = Typography;
 
+// 已读基线：按浏览器本地保存每条会话最后打开的时间戳
+const SEEN_KEY = 'csai-chat-seen';
+const SEEN_AT_KEY = 'csai-chat-seen-at';
+
+function readSeen() {
+    try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {}; } catch (error) { return {}; }
+}
+function writeSeen(map) {
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(map)); } catch (error) { /* 忽略配额异常 */ }
+}
+function readSeenAt() {
+    try { return localStorage.getItem(SEEN_AT_KEY) || ''; } catch (error) { return ''; }
+}
+function isUnread(item, seen, baseline) {
+    const at = item?.updatedAt || item?.createdAt;
+    if (!at) return false;
+    const last = seen[item.id] || baseline;
+    if (!last) return false;
+    return new Date(at).getTime() > new Date(last).getTime();
+}
+function isUnreadRow(item, active, running, seen, baseline) {
+    if (active) return false;
+    return running || isUnread(item, seen, baseline);
+}
+
 function ConversationRow({
     item, active, editing, editingTitle, onStartEdit, onEditingTitle, onCommitEdit, onCancelEdit,
-    onSelect, onPin, onDelete, canWrite, canDelete, selected, onToggleSelect, batchMode
+    onSelect, onPin, onDelete, canWrite, canDelete, selected, onToggleSelect, batchMode,
+    running, unread
 }) {
     const navigate = useNavigate();
     const { hasPermission } = useAuth();
@@ -85,6 +112,20 @@ function ConversationRow({
                         </span>
                         <span className="chat-conv-meta">
                             {formatDateTime(item.updatedAt || item.createdAt)}
+                            {(running || unread) && (
+                                <span className="chat-conv-badges" aria-hidden="true">
+                                    {running && (
+                                        <span className="chat-conv-badge chat-conv-badge--running" title={t('chat.runningBadge', null, '正在运行')}>
+                                            {t('chat.runningShort', null, '运行中')}
+                                        </span>
+                                    )}
+                                    {unread && !running && (
+                                        <span className="chat-conv-badge chat-conv-badge--unread" title={t('chat.unreadBadge', null, '有未读更新')}>
+                                            {t('chat.unreadShort', null, '未读')}
+                                        </span>
+                                    )}
+                                </span>
+                            )}
                         </span>
                     </button>
                     {!batchMode && (
@@ -149,7 +190,8 @@ export default function ConversationList({
     page, pageSize, onPageChange,
     selectedId, onSelect, onCreate,
     onRename, onPin, onDelete, onBatchDelete,
-    canWrite, canDelete
+    canWrite, canDelete,
+    activeTasks = [], knownConversations
 }) {
     const t = useT();
     const list = items;
@@ -159,8 +201,78 @@ export default function ConversationList({
     const [editingTitle, setEditingTitle] = useState('');
     const [batchMode, setBatchMode] = useState(false);
     const [selectedIds, setSelectedIds] = useState([]);
+    const [seen, setSeen] = useState(readSeen);
+    const [seenAt, setSeenAt] = useState(readSeenAt);
     const allSelected = list.length > 0 && list.every(item => selectedIds.includes(item.id));
     const partiallySelected = !allSelected && list.some(item => selectedIds.includes(item.id));
+
+    const runningSet = useMemo(() => {
+        const set = new Set();
+        (Array.isArray(activeTasks) ? activeTasks : []).forEach(task => {
+            const id = String(task?.conversationId || '').trim();
+            if (!id) return;
+            if (!FINAL_TASK_STATUSES.has(String(task?.status || '').toLowerCase())) set.add(id);
+        });
+        return set;
+    }, [activeTasks]);
+
+    // 首次使用打基线，避免历史会话全标未读
+    useEffect(() => {
+        if (!list.length) return;
+        if (readSeenAt()) return;
+        const now = new Date().toISOString();
+        try { localStorage.setItem(SEEN_AT_KEY, now); } catch (error) { /* 忽略 */ }
+        setSeenAt(now);
+        const seed = {};
+        list.forEach(item => {
+            if (item?.id) seed[item.id] = item.updatedAt || item.createdAt || now;
+        });
+        writeSeen(seed);
+        setSeen(seed);
+    }, [list]);
+
+    // 打开某个会话即标记为已读
+    useEffect(() => {
+        if (!selectedId) return;
+        const current = list.find(item => item.id === selectedId) || knownConversations?.get?.(selectedId);
+        const at = current?.updatedAt || current?.createdAt || '';
+        const now = new Date().toISOString();
+        const stamp = at && new Date(at).getTime() > new Date(now).getTime() ? at : now;
+        const stored = readSeen();
+        if (stored[selectedId] === stamp) return;
+        const next = { ...stored, [selectedId]: stamp };
+        writeSeen(next);
+        setSeen(next);
+    }, [knownConversations, list, selectedId]);
+
+    const groupStats = useMemo(() => {
+        const stats = new Map();
+        const visitEntry = (id, meta) => {
+            if (!id) return;
+            const key = meta?.projectId || '__none__';
+            const entry = stats.get(key) || { running: 0, unread: 0 };
+            const running = runningSet.has(id);
+            if (running) entry.running += 1;
+            const last = seen[id] || seenAt;
+            const newer = Boolean(last && meta?.updatedAt && new Date(meta.updatedAt).getTime() > new Date(last).getTime());
+            if (id !== selectedId && (running || newer)) entry.unread += 1;
+            stats.set(key, entry);
+        };
+        if (knownConversations?.forEach) {
+            knownConversations.forEach((meta, id) => visitEntry(id, meta));
+        } else {
+            list.forEach(item => visitEntry(item?.id, item));
+        }
+        // 运行中的后台会话若尚未出现在当前分页，仍归入已知项目或默认组提示
+        runningSet.forEach(id => {
+            if (knownConversations?.has?.(id)) return;
+            const entry = stats.get('__none__') || { running: 0, unread: 0 };
+            entry.running += 1;
+            if (id !== selectedId) entry.unread += 1;
+            stats.set('__none__', entry);
+        });
+        return stats;
+    }, [knownConversations, list, runningSet, seen, seenAt, selectedId]);
 
     useEffect(() => {
         setSelectedIds([]);
@@ -210,6 +322,8 @@ export default function ConversationList({
                         key={item.id}
                         item={item}
                         active={item.id === selectedId}
+                        running={runningSet.has(item.id)}
+                        unread={isUnreadRow(item, item.id === selectedId, runningSet.has(item.id), seen, seenAt)}
                         editing={editingId === item.id}
                         editingTitle={editingTitle}
                         onStartEdit={startEdit}
@@ -328,6 +442,25 @@ export default function ConversationList({
                             >
                                 <IconFolder aria-hidden="true" />
                                 <span className="chat-conv-group-name">{group.title}</span>
+                                {(() => {
+                                    const stat = groupStats.get(group.projectId || '__none__');
+                                    if (!stat || (!stat.running && !stat.unread)) return null;
+                                    const unreadOnly = Math.max(0, stat.unread - stat.running);
+                                    const summary = [
+                                        stat.running > 0 ? `${t('chat.runningShort', null, '运行中')} ${stat.running}` : '',
+                                        unreadOnly > 0 ? `${t('chat.unreadShort', null, '未读')} ${unreadOnly}` : ''
+                                    ].filter(Boolean).join(' · ');
+                                    return (
+                                        <span className="chat-conv-badges chat-conv-badges--group" aria-hidden="true" title={summary}>
+                                            {stat.running > 0 && (
+                                                <span className="chat-conv-group-pill chat-conv-group-pill--running">{stat.running}</span>
+                                            )}
+                                            {unreadOnly > 0 && (
+                                                <span className="chat-conv-group-pill chat-conv-group-pill--unread">{unreadOnly}</span>
+                                            )}
+                                        </span>
+                                    );
+                                })()}
                                 <span className="chat-conv-group-count">{group.total}</span>
                                 <IconChevronDown aria-hidden="true" className="chat-conv-group-chevron" />
                             </button>

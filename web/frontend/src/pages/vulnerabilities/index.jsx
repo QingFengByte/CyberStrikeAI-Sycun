@@ -530,6 +530,7 @@ export default function VulnerabilitiesPage() {
                         <VulnTable
                             t={t}
                             data={listData?.vulnerabilities}
+                            projectNames={projectNames}
                             loading={list.loading}
                             page={page}
                             pageSize={pageSize}

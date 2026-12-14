@@ -805,6 +805,10 @@
     "generatedFromFact": "Generated from project fact {{factKey}}"
   },
   "chat": {
+    "runningBadge": "Running",
+    "runningShort": "Running",
+    "unreadBadge": "Unread updates",
+    "unreadShort": "Unread",
     "chooseWorkspace": "Choose the conversation workspace",
     "reasoningOverrideBlocked": "This channel uses the reasoning effort from system settings.",
     "defaultWorkspace": "Default workspace",

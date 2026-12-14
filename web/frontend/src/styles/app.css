@@ -84,7 +84,7 @@ body[theme-mode="dark"] .semi-button-primary.semi-button-solid:not(.semi-button-
     text-overflow: ellipsis;
 }
 .is-compact .cs-brand { padding: 0 17px; }
-.cs-nav-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--semi-color-border) transparent; padding-bottom: 16px; }
+.cs-nav-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 16px; }
 .cs-nav-section + .cs-nav-section { margin-top: 20px; }
 .cs-nav-section-label { padding: 0 24px 10px; font-size: 11px; font-weight: 500; color: var(--semi-color-text-2); letter-spacing: .8px; }
 .cs-nav.semi-navigation { border: 0; padding-inline: 12px; background: transparent; }
@@ -100,10 +100,16 @@ body[theme-mode="dark"] .semi-button-primary.semi-button-solid:not(.semi-button-
 .cs-nav-flyout .semi-navigation-item-icon-info:empty { display: none; }
 .cs-nav-flyout .semi-navigation-item-text { white-space: normal; overflow-wrap: anywhere; }
 .is-compact .cs-nav-section + .cs-nav-section { padding-top: 12px; border-top: 1px solid var(--semi-color-border); margin-top: 12px; }
-.cs-nav-footer { padding: 10px 12px; border-top: 1px solid var(--semi-color-border); }
-.cs-nav-footer .semi-button { justify-content: flex-start; font-size: 12px; }
-.is-compact .cs-nav-footer { padding-inline: 8px; }
-.is-compact .cs-nav-footer .semi-button { justify-content: center; }
+.cs-nav-footer { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 8px 10px; border-top: 1px solid var(--semi-color-border); }
+.cs-nav-footer-actions { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.cs-nav-footer .semi-button { justify-content: center; font-size: 12px; }
+.cs-nav-footer .cs-user-trigger.semi-button { justify-content: flex-start; height: 32px; padding-inline: 5px; min-width: 0; max-width: 96px; }
+.cs-nav-footer .cs-user-name { max-width: 58px; }
+.cs-nav-footer .cs-nav-collapse { flex: 0 0 auto; }
+.is-compact .cs-nav-footer { justify-content: center; gap: 2px; padding: 8px 4px; }
+.cs-nav-compact-account.semi-button,
+.is-compact .cs-nav-footer .cs-nav-collapse.semi-button { width: 26px; height: 28px; padding: 0; min-width: 26px; }
+.cs-nav-footer-flyout { display: flex; align-items: center; gap: 4px; padding: 6px 8px; }
 .cs-mobile-nav .semi-sidesheet-body { overflow: hidden; }
 
 .cs-main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; }
@@ -334,4 +340,40 @@ body[theme-mode="dark"] :is(.cs-severity-tag, .cs-stat-card)[data-severity="crit
 }
 @media (prefers-reduced-motion: reduce) {
     .cs-sider, .cs-stat-card, .cs-nav { transition: none; }
+}
+
+/* ---------- 全局细胶囊滚动条（避开折叠导航浮层，保留子菜单精确居中） ---------- */
+:root {
+    --cs-scroll-thumb: rgba(25, 36, 56, .18);
+    --cs-scroll-thumb-hover: rgba(25, 36, 56, .34);
+}
+html[data-theme="dark"], body[theme-mode="dark"] {
+    --cs-scroll-thumb: rgba(232, 237, 246, .2);
+    --cs-scroll-thumb-hover: rgba(232, 237, 246, .36);
+}
+:not(.semi-navigation-popover, .semi-navigation-popover *, .cs-nav-flyout, .cs-nav-flyout *)::-webkit-scrollbar {
+    width: 8px !important;
+    height: 8px !important;
+}
+:not(.semi-navigation-popover, .semi-navigation-popover *, .cs-nav-flyout, .cs-nav-flyout *)::-webkit-scrollbar-track {
+    background: transparent !important;
+}
+:not(.semi-navigation-popover, .semi-navigation-popover *, .cs-nav-flyout, .cs-nav-flyout *)::-webkit-scrollbar-thumb {
+    background-color: var(--cs-scroll-thumb) !important;
+    background-image: none !important;
+    border: 2px solid transparent !important;
+    border-radius: 999px !important;
+    background-clip: content-box !important;
+}
+:not(.semi-navigation-popover, .semi-navigation-popover *, .cs-nav-flyout, .cs-nav-flyout *)::-webkit-scrollbar-thumb:hover {
+    background-color: var(--cs-scroll-thumb-hover) !important;
+}
+:not(.semi-navigation-popover, .semi-navigation-popover *, .cs-nav-flyout, .cs-nav-flyout *)::-webkit-scrollbar-corner {
+    background: transparent !important;
+}
+@supports not selector(::-webkit-scrollbar) {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--cs-scroll-thumb) transparent;
+    }
 }

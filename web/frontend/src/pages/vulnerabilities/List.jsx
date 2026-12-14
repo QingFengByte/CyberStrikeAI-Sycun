@@ -28,7 +28,7 @@ function SourceCell({ record }) {
 }
 
 export default function VulnTable({
-    t, data, loading, page, pageSize, total, selection, onSelectionChange,
+    t, data, projectNames, loading, page, pageSize, total, selection, onSelectionChange,
     onOpen, onEdit, onArchive, onDelete, onDownload, sort, onSort, canWrite, canDelete,
     onPageChange, onPageSizeChange, toolbar, onRefresh
 }) {
@@ -41,6 +41,8 @@ export default function VulnTable({
                     <span className="vulnerability-title-text" title={record.title}>{record.title || '—'}</span>
                     <span className="vulnerability-title-meta">
                         {record.type || '—'}
+                        {record.project_id && projectNames?.[record.project_id]
+                            ? ` · ${projectNames[record.project_id]}` : ''}
                         {record.case_id ? ` · ${t('vulnerabilityPage.mergedRecord', null, '已归并')}` : ''}
                         {record.assessment_id ? ` · ${t('vulnerabilityPage.assessmentTask', null, '深度测评')}` : ''}
                         {record.archived ? ` · ${t('projects.statusArchived', null, '已归档')}` : ''}

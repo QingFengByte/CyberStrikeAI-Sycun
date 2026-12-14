@@ -453,6 +453,44 @@ export default function Page() {
 
     const clearSelection = useCallback(() => setDetail(EMPTY_DETAIL), []);
 
+    // 新建对话默认先进入本地草稿态，发出第一条消息时再由后端创建会话，避免残留空会话。
+    const startNewChat = useCallback(() => {
+        clearSelection();
+        setSearchParams({}, { replace: true });
+        setSidebarOpen(false);
+    }, [clearSelection, setSearchParams]);
+
+    const [knownConversations, setKnownConversations] = useState(() => new Map());
+    useEffect(() => {
+        const incoming = [];
+        if (Array.isArray(conversations.data?.conversations)) incoming.push(...conversations.data.conversations);
+        if (detail.conversation?.id) incoming.push(detail.conversation);
+        if (!incoming.length) return;
+        setKnownConversations(previous => {
+            let next = null;
+            for (const item of incoming) {
+                if (!item?.id) continue;
+                const entry = {
+                    title: item.title || '',
+                    projectId: item.projectId || '',
+                    updatedAt: item.updatedAt || item.createdAt || ''
+                };
+                const existing = (next || previous).get(item.id);
+                if (!existing
+                    || existing.title !== entry.title
+                    || existing.projectId !== entry.projectId
+                    || (entry.updatedAt && existing.updatedAt !== entry.updatedAt)) {
+                    if (!next) next = new Map(previous);
+                    next.set(item.id, {
+                        ...entry,
+                        updatedAt: entry.updatedAt || existing?.updatedAt || ''
+                    });
+                }
+            }
+            return next || previous;
+        });
+    }, [conversations.data, detail.conversation]);
+
     const {
         createConversation, renameConversation, togglePin, deleteConversation, batchDelete, deleteTurn
     } = useConversationActions({
@@ -723,20 +761,33 @@ export default function Page() {
     }, [conversation, conversationId, groupOpen, openGroup, projectFilter, projectGroup]);
 
     const defaultTotal = groups.find(group => !group.projectId)?.total || 0;
-    const workspaceGroups = [
-        { id: DEFAULT_WORKSPACE, title: t('chat.defaultWorkspace', null, '默认工作区'), total: defaultTotal },
-        ...groups.filter(group => group.projectId).map(group => ({
-            id: group.projectId,
-            title: projects.find(project => project.id === group.projectId)?.name || t('chat.boundProject', null, '已绑定项目'),
-            total: group.total,
-            projectId: group.projectId
-        }))
-    ];
+    // 分组顺序沿用后端按组内最新活跃时间 MAX(updated_at) 倒序返回的结果；默认工作区为空时隐藏。
+    const workspaceGroups = groups.map(group => (group.projectId ? {
+        id: group.projectId,
+        title: projects.find(project => project.id === group.projectId)?.name || t('chat.boundProject', null, '已绑定项目'),
+        total: group.total,
+        projectId: group.projectId
+    } : {
+        id: DEFAULT_WORKSPACE,
+        title: t('chat.defaultWorkspace', null, '默认工作区'),
+        total: group.total
+    }));
+    if (!groups.some(group => !group.projectId)) {
+        workspaceGroups.unshift({ id: DEFAULT_WORKSPACE, title: t('chat.defaultWorkspace', null, '默认工作区'), total: defaultTotal });
+    }
+    const visibleGroups = workspaceGroups.filter(group => group.id !== DEFAULT_WORKSPACE || group.total > 0);
+
+    useEffect(() => {
+        if (conversations.loading || conversationId || projectFilter) return;
+        if (projectGroup === DEFAULT_WORKSPACE && defaultTotal === 0 && visibleGroups.length > 0) {
+            openGroup(visibleGroups[0].id);
+        }
+    }, [conversationId, conversations.loading, defaultTotal, openGroup, projectFilter, projectGroup, visibleGroups]);
 
     const sidebar = (
         <ConversationList
             items={groupOpen ? listItems : []}
-            groups={workspaceGroups.filter(group => !projectFilter || group.id === projectFilter)}
+            groups={visibleGroups.filter(group => !projectFilter || group.id === projectFilter)}
             expandedGroup={groupOpen ? projectGroup : ''}
             groupTotal={groupTotal}
             onToggleGroup={id => {
@@ -757,15 +808,22 @@ export default function Page() {
             onPageChange={setPage}
             selectedId={conversationId}
             onSelect={selectConversation}
-            onCreate={createConversation}
+            onCreate={startNewChat}
             onRename={renameConversation}
             onPin={togglePin}
             onDelete={deleteConversation}
             onBatchDelete={batchDelete}
             canWrite={canWrite}
             canDelete={canDelete}
+            activeTasks={activeTasks}
+            knownConversations={knownConversations}
         />
     );
+
+    const activeProjectId = conversationId ? (conversation?.projectId || '') : newProjectId;
+    const conversationProjectName = activeProjectId
+        ? (projects.find(project => project.id === activeProjectId)?.name || '')
+        : '';
 
     const retryDetail = useCallback(() => (
         conversationId ? loadDetail(conversationId, { force: true }) : null
@@ -776,6 +834,7 @@ export default function Page() {
             {!narrow && <aside className="chat-sidebar">{sidebar}</aside>}
             <section className="chat-main">
                 <ChatHeader
+                    projectName={conversationProjectName}
                     conversation={conversation}
                     mode={mode}
                     hitlCount={hitlPending.length}
@@ -812,27 +871,29 @@ export default function Page() {
                     />
                     {plan.running && plan.total > 0 && (
                         <div className="chat-plan-strip">
-                            <Text size="small">{t('chat.planTasks', null, '执行计划')}</Text>
-                            <Progress
-                                percent={Math.round((Number(plan.completed || 0) / Math.max(1, Number(plan.total))) * 100)}
-                                showInfo={false}
-                                size="small"
-                                className="chat-plan-strip-bar"
-                            />
-                            <Text size="small" type="tertiary">
-                                {plan.completed}/{plan.total}
-                                {plan.activeStep ? ` · ${t('chat.planStep', { step: plan.activeStep }, `第 ${plan.activeStep} 步`)}` : ''}
-                            </Text>
-                            <Button
-                                size="small"
-                                theme="borderless"
-                                onClick={() => {
-                                    refreshPlan();
-                                    setPlanOpen(true);
-                                }}
-                            >
-                                {t('chat.planDetails', null, '详情')}
-                            </Button>
+                            <div className="chat-plan-pill">
+                                <span className="chat-plan-dot" aria-hidden="true" />
+                                <span className="chat-plan-text">
+                                    {t('chat.planTasks', null, '执行计划')} {plan.completed}/{plan.total}
+                                    {plan.activeStep ? ` · ${t('chat.planStep', { step: plan.activeStep }, `第 ${plan.activeStep} 步`)}` : ''}
+                                </span>
+                                <Progress
+                                    percent={Math.round((Number(plan.completed || 0) / Math.max(1, Number(plan.total))) * 100)}
+                                    showInfo={false}
+                                    size="small"
+                                    className="chat-plan-strip-bar"
+                                />
+                                <button
+                                    type="button"
+                                    className="chat-plan-detail"
+                                    onClick={() => {
+                                        refreshPlan();
+                                        setPlanOpen(true);
+                                    }}
+                                >
+                                    {t('chat.planDetails', null, '详情')}
+                                </button>
+                            </div>
                         </div>
                     )}
                     {lastEvents.length > 0 && !live && (

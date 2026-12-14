@@ -793,6 +793,10 @@
     "generatedFromFact": "由项目事实 {{factKey}} 生成"
   },
   "chat": {
+    "runningBadge": "正在运行",
+    "runningShort": "运行中",
+    "unreadBadge": "有未读更新",
+    "unreadShort": "未读",
     "chooseWorkspace": "选择会话工作区",
     "reasoningOverrideBlocked": "此通道使用系统设置中的推理强度。",
     "defaultWorkspace": "默认工作区",
