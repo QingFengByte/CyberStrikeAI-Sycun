@@ -93,45 +93,50 @@ export default function FindingsTab({ id, task, reloadToken }) {
         {
             title: '漏洞标题',
             dataIndex: 'title',
+            ellipsis: true,
             render: (value, record) => (
                 <div className="assessment-list-name">
-                    <Space spacing={6}>
-                        <Text strong ellipsis={{ showTooltip: true }}>{`#${String(record.id).slice(0, 8)} ${value || record.id}`}</Text>
-                        {record.case_id ? <Tag size="small" color="purple">已归并案件</Tag> : null}
-                    </Space>
-                    {record.target ? <Text type="tertiary" size="small" className="assessment-ellipsis">{record.target}</Text> : null}
+                    <div className="assessment-finding-head">
+                        <Text strong ellipsis={{ showTooltip: true }} className="assessment-finding-title">{`#${String(record.id).slice(0, 8)} ${value || record.id}`}</Text>
+                        {record.case_id ? <Tag size="small" color="purple" className="assessment-finding-tag">已归并案件</Tag> : null}
+                    </div>
+                    {record.target ? <Text type="tertiary" size="small" className="assessment-ellipsis" title={record.target}>{record.target}</Text> : null}
                 </div>
             )
         },
         {
             title: '严重级别',
             dataIndex: 'severity',
-            width: 100,
+            width: 92,
             render: value => <SeverityTag severity={value} />
         },
         {
             title: t('deepAssessments.status', null, '状态'),
             dataIndex: 'status',
-            width: 100,
+            width: 92,
             render: value => <Tag size="small">{VULN_STATUS[value] || value || '—'}</Tag>
         },
         {
             title: '来源意图',
             dataIndex: 'assessment_step_title',
-            width: 200,
-            render: (value, record) => value || record.assessment_step_id || '—'
+            width: 176,
+            ellipsis: true,
+            render: (value, record) => {
+                const text = value || record.assessment_step_id || '—';
+                return <span className="assessment-cell-ellipsis" title={text === '—' ? undefined : text}>{text}</span>;
+            }
         },
         {
             title: '登记时间',
             dataIndex: 'created_at',
-            width: 165,
+            width: 164,
             render: value => formatDateTime(value)
         },
         {
             title: '操作',
-            width: 170,
+            width: 176,
             render: (_, record) => (
-                <Space>
+                <Space spacing={4}>
                     <Button size="small" theme="borderless" onClick={e => { e.stopPropagation(); openDetail(record); }} loading={detailLoading}>
                         详情
                     </Button>
@@ -152,10 +157,11 @@ export default function FindingsTab({ id, task, reloadToken }) {
         {
             title: '独立根因案件',
             dataIndex: 'title',
+            ellipsis: true,
             render: (val, row) => (
                 <div className="assessment-list-name">
-                    <Text strong>{val}</Text>
-                    <Text size="small" type="tertiary">{row.reason}</Text>
+                    <Text strong ellipsis={{ showTooltip: true }}>{val}</Text>
+                    <Text size="small" type="tertiary" ellipsis={{ showTooltip: true }}>{row.reason}</Text>
                 </div>
             )
         },
@@ -188,7 +194,7 @@ export default function FindingsTab({ id, task, reloadToken }) {
                     title={`同根因漏洞归并案件（${cases.length} 组）`}
                     description="保留每条原始上报与回执不变，将同一后端处理器/参数根因的多条发现聚合为独立漏洞案件。"
                 >
-                    <DataTable columns={caseColumns} dataSource={cases} rowKey="id" pagination={false} />
+                    <DataTable columns={caseColumns} dataSource={cases} rowKey="id" pagination={false} scroll={{ x: 720 }} />
                 </SectionCard>
             ) : null}
 
@@ -222,6 +228,7 @@ export default function FindingsTab({ id, task, reloadToken }) {
                     rowKey="id"
                     loading={resource.loading}
                     pagination={false}
+                    scroll={{ x: 1120 }}
                     onRow={record => ({ onClick: () => openDetail(record), style: { cursor: 'pointer' } })}
                     emptyText="暂未登记漏洞。"
                 />

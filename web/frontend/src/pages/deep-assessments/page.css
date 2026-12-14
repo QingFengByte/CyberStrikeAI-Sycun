@@ -81,6 +81,36 @@
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+}
+
+.assessment-finding-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.assessment-finding-title {
+    display: block;
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.assessment-finding-tag {
+    flex-shrink: 0;
+}
+
+.assessment-cell-ellipsis {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .assessment-link {
@@ -92,7 +122,7 @@
 }
 
 .assessment-ellipsis {
-    max-width: 420px;
+    max-width: min(420px, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -183,6 +183,8 @@
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
 }
 
 .vulnerability-title-text {
@@ -206,6 +208,8 @@
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
 }
 
 .vulnerability-target-text,
@@ -223,7 +227,18 @@
     color: var(--semi-color-text-2);
 }
 
-.vulnerability-source-tags { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.vulnerability-source-tags {
+    display: inline-flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    max-width: 100%;
+}
+
+.vulnerability-source-tags .semi-tag {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 
 .vulnerability-time {
     font-variant-numeric: tabular-nums;

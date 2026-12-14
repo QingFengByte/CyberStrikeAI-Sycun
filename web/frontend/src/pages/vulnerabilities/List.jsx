@@ -36,19 +36,22 @@ export default function VulnTable({
         {
             title: t('vulnerabilityPage.tableTitle', null, '漏洞名称'),
             dataIndex: 'title',
-            render: (_, record) => (
-                <div className="vulnerability-title-cell">
-                    <span className="vulnerability-title-text" title={record.title}>{record.title || '—'}</span>
-                    <span className="vulnerability-title-meta">
-                        {record.type || '—'}
-                        {record.project_id && projectNames?.[record.project_id]
-                            ? ` · ${projectNames[record.project_id]}` : ''}
-                        {record.case_id ? ` · ${t('vulnerabilityPage.mergedRecord', null, '已归并')}` : ''}
-                        {record.assessment_id ? ` · ${t('vulnerabilityPage.assessmentTask', null, '深度测评')}` : ''}
-                        {record.archived ? ` · ${t('projects.statusArchived', null, '已归档')}` : ''}
-                    </span>
-                </div>
-            )
+            ellipsis: true,
+            render: (_, record) => {
+                const metaText = [
+                    record.type || '—',
+                    record.project_id && projectNames?.[record.project_id] ? projectNames[record.project_id] : '',
+                    record.case_id ? t('vulnerabilityPage.mergedRecord', null, '已归并') : '',
+                    record.assessment_id ? t('vulnerabilityPage.assessmentTask', null, '深度测评') : '',
+                    record.archived ? t('projects.statusArchived', null, '已归档') : ''
+                ].filter(Boolean).join(' · ');
+                return (
+                    <div className="vulnerability-title-cell">
+                        <span className="vulnerability-title-text" title={record.title}>{record.title || '—'}</span>
+                        <span className="vulnerability-title-meta" title={metaText}>{metaText}</span>
+                    </div>
+                );
+            }
         },
         {
             title: t('vulnerabilityPage.tableSeverity', null, '严重度'),
@@ -59,13 +62,14 @@ export default function VulnTable({
         {
             title: t('vulnerabilityPage.tableStatus', null, '状态'),
             dataIndex: 'status',
-            width: 100,
+            width: 96,
             render: status => <StatusTag status={status} label={statusText(t, status)} />
         },
         {
             title: t('vulnerabilityPage.detailTarget', null, '目标 / 宿主'),
             dataIndex: 'target',
-            width: 220,
+            width: 210,
+            ellipsis: true,
             render: (_, record) => {
                 const target = targetText(record);
                 const host = Array.isArray(record.targets) && record.targets.length
@@ -84,19 +88,19 @@ export default function VulnTable({
         {
             title: t('vulnerabilityPage.tableSource', null, '来源'),
             dataIndex: 'conversation_tag',
-            width: 170,
+            width: 150,
             render: (_, record) => <SourceCell record={record} />
         },
         {
             title: t('vulnerabilityPage.tableDate', null, '创建时间'),
             dataIndex: 'created_at',
-            width: 180,
+            width: 168,
             render: value => <span className="vulnerability-time">{formatDateTime(value)}</span>
         },
         {
             title: t('vulnerabilityPage.tableActions', null, '操作'),
             dataIndex: 'id',
-            width: canWrite ? 250 : 200,
+            width: canWrite ? 240 : 180,
             render: (_, record) => (
                 <div className="vulnerability-row-actions">
                     <Button size="small" theme="borderless" onClick={event => { event.stopPropagation(); onOpen(record.id); }}>
@@ -156,6 +160,8 @@ export default function VulnTable({
         </div>
     ) : null;
 
+    const scrollX = (canDelete ? 48 : 0) + 356 + 92 + 96 + 210 + 150 + 168 + (canWrite ? 240 : 180);
+
     return (
         <DataTable
             columns={columns}
@@ -165,8 +171,9 @@ export default function VulnTable({
             toolbar={tableToolbar}
             onRefresh={onRefresh}
             emptyText={t('vulnerabilityPage.noRecords', null, '暂无漏洞记录')}
-            scroll={{ x: 1200 }}
+            scroll={{ x: scrollX }}
             rowSelection={canDelete ? {
+                width: 48,
                 selectedRowKeys: selection,
                 onChange: keys => onSelectionChange(Array.isArray(keys) ? keys : [])
             } : undefined}

@@ -149,9 +149,10 @@ export default function EvidenceTab({ id, criterion = 0, factId = '', stepId = '
             title: '工具',
             dataIndex: 'tool',
             width: 200,
+            ellipsis: true,
             render: (value, record) => (
                 <div className="assessment-list-name">
-                    <Text strong>{value || '—'}</Text>
+                    <Text strong ellipsis={{ showTooltip: true }}>{value || '—'}</Text>
                     <Text type="tertiary" size="small" className="assessment-ellipsis">{record.id}</Text>
                 </div>
             )
@@ -160,11 +161,13 @@ export default function EvidenceTab({ id, criterion = 0, factId = '', stepId = '
             title: '来源意图',
             dataIndex: 'step_id',
             width: 160,
+            ellipsis: true,
             render: value => value || '—'
         },
         {
             title: '执行 ID',
             dataIndex: 'execution_id',
+            ellipsis: true,
             render: value => value ? <Text type="tertiary" ellipsis={{ showTooltip: true }}>{value}</Text> : '—'
         },
         {
@@ -211,6 +214,7 @@ export default function EvidenceTab({ id, criterion = 0, factId = '', stepId = '
                             rowKey="id"
                             loading={receipts.loading}
                             pagination={false}
+                            scroll={{ x: 860 }}
                             onRow={record => ({ onClick: () => setReceipt(record), style: { cursor: 'pointer' } })}
                             emptyText={t('deepAssessments.noRecords', null, '暂无记录')}
                         />
@@ -288,7 +292,7 @@ export default function EvidenceTab({ id, criterion = 0, factId = '', stepId = '
                                 <DataTable
                                     columns={[
                                         { title: '类型', dataIndex: 'kind', width: 120, render: (value, record) => kindText(t, value) || record.kind },
-                                        { title: '标题', dataIndex: 'title', render: (value, record) => <Text ellipsis={{ showTooltip: true }}>{value || record.id}</Text> },
+                                        { title: '标题', dataIndex: 'title', ellipsis: true, render: (value, record) => <Text ellipsis={{ showTooltip: true }}>{value || record.id}</Text> },
                                         { title: '状态', dataIndex: 'state', width: 120, render: value => stateText(t, value) },
                                         { title: '来源意图', dataIndex: 'step_id', width: 150, render: value => value || '—' }
                                     ]}
@@ -336,7 +340,7 @@ export default function EvidenceTab({ id, criterion = 0, factId = '', stepId = '
                                 />
                                 <DataTable
                                     columns={[
-                                        { title: '较早测评', dataIndex: 'name', render: (value, record) => <Text ellipsis={{ showTooltip: true }}>{value || record.task_id}</Text> },
+                                        { title: '较早测评', dataIndex: 'name', ellipsis: true, render: (value, record) => <Text ellipsis={{ showTooltip: true }}>{value || record.task_id}</Text> },
                                         { title: '状态', dataIndex: 'state', width: 110, render: value => statusText(t, value) },
                                         { title: '有效观察', dataIndex: 'observed_facts', width: 100 },
                                         { title: '证据端点', dataIndex: 'observed_endpoints', width: 100 },
@@ -390,8 +394,8 @@ export default function EvidenceTab({ id, criterion = 0, factId = '', stepId = '
                                 <DataTable
                                     columns={[
                                         { title: '方法', dataIndex: 'method', width: 90 },
-                                        { title: '路径', dataIndex: 'path', render: (value, record) => <Text ellipsis={{ showTooltip: true }}>{value || record.id}</Text> },
-                                        { title: '名称', dataIndex: 'title', width: 220, render: value => value || '—' },
+                                        { title: '路径', dataIndex: 'path', ellipsis: true, render: (value, record) => <Text ellipsis={{ showTooltip: true }}>{value || record.id}</Text> },
+                                        { title: '名称', dataIndex: 'title', width: 220, ellipsis: true, render: value => value || '—' },
                                         { title: '证据状态', dataIndex: 'status', width: 120, render: value => <Tag size="small">{stateText(t, value)}</Tag> }
                                     ]}
                                     dataSource={endpoints.endpoints || []}

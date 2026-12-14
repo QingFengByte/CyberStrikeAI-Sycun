@@ -117,7 +117,8 @@ export default function AssessmentList({ onOpen }) {
         {
             title: t('deepAssessments.name', null, '测评名称'),
             dataIndex: 'name',
-            width: 260,
+            width: 240,
+            ellipsis: true,
             render: (value, record) => (
                 <div className="assessment-list-name">
                     <Button theme="borderless" className="assessment-link" onClick={() => onOpen?.(record.id)}>
@@ -142,6 +143,7 @@ export default function AssessmentList({ onOpen }) {
         {
             title: t('deepAssessments.objective', null, '目标'),
             dataIndex: 'summary',
+            ellipsis: true,
             render: (value, record) => {
                 const summary = summaries[`${record.id}:${record.updated_at}`];
                 const text = summary?.objective || value || '—';
@@ -253,6 +255,7 @@ export default function AssessmentList({ onOpen }) {
                     rowKey="id"
                     loading={resource.loading}
                     pagination={false}
+                    scroll={{ x: 1220 }}
                     emptyText={t('deepAssessments.empty', null, '暂无测评，先创建一个目标。')}
                 />
                 <div className="assessment-pager">

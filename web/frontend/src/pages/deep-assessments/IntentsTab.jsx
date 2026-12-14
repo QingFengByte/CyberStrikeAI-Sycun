@@ -100,6 +100,7 @@ export default function IntentsTab({ id, reloadToken, status, onStatusChange, on
         {
             title: '意图',
             dataIndex: 'title',
+            ellipsis: true,
             render: (value, record) => (
                 <div className="assessment-list-name">
                     <Text ellipsis={{ showTooltip: true }}>{value || record.id}</Text>
@@ -134,6 +135,8 @@ export default function IntentsTab({ id, reloadToken, status, onStatusChange, on
         {
             title: '最近进展',
             dataIndex: 'last_progress',
+            width: 220,
+            ellipsis: true,
             render: value => value ? <Text type="tertiary" ellipsis={{ showTooltip: true }}>{value}</Text> : '—'
         }
     ];
@@ -161,6 +164,7 @@ export default function IntentsTab({ id, reloadToken, status, onStatusChange, on
                     rowKey="id"
                     loading={resource.loading}
                     pagination={false}
+                    scroll={{ x: 1040 }}
                     onRow={record => ({
                         onClick: () => setSelected(record),
                         style: { cursor: 'pointer' }

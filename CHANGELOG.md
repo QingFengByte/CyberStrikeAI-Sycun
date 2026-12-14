@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **漏洞管理与深度测评表格固定布局及等级列可见性修复**：修复漏洞管理（列表/按域名/按任务）与深度测评（关联漏洞、归并案件及同工作台长文本列表）未启用 Semi `<Table>` 固定布局（`table-layout: fixed`）导致超长标题撑开首列并将 `严重度` / `严重级别` 等后续列挤出视口的问题；补充超长标题悬停全文提示、`SeverityTag` 四语种词条兼容与 `1280×800` 视口回归测试。
 - **对话工作台与侧栏交互优化及滚动条统一**：桌面端将通知/语言/主题/账号操作整合至侧栏底部并在展开与折叠态均保持可访问且自适应弹层方向；新建对话默认进入本地草稿态（发送首条消息时落库），会话分组按最近活跃排序并在默认工作区为空时自动收起，补齐会话与分组的运行中/未读四语种状态标记、`项目 / 会话标题` 路径头部、漏洞列表所属项目副行及全局细胶囊滚动条（Thanks @Whbgz for the UX proposal in #19）。
 - **全局联网搜索新增可选来源 Keenable**：`web_search.provider` 新增可选 `keenable`（默认仍为 DuckDuckGo）；配置 `keenable_api_key` 时请求 `POST /v1/search`（`X-API-Key`），未配置密钥时可使用免 Key 公共端点 `POST /v1/search/public`（`X-Keenable-Title: CyberStrikeAI`），同步更新设置页、国际化文案、示例配置、文档与单元测试（Thanks @KGKallasmaa for #14）。
 

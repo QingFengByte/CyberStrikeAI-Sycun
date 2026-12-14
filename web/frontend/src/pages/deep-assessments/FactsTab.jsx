@@ -35,6 +35,7 @@ export default function FactsTab({ id, reloadToken }) {
         {
             title: '摘要',
             dataIndex: 'summary',
+            ellipsis: true,
             render: (value, record) => (
                 <div className="assessment-list-name">
                     <Text ellipsis={{ showTooltip: true }}>{value || record.id}</Text>
@@ -46,12 +47,14 @@ export default function FactsTab({ id, reloadToken }) {
             title: '来源意图',
             dataIndex: 'step_id',
             width: 140,
+            ellipsis: true,
             render: value => value || '—'
         },
         {
             title: t('deepAssessments.assets', null, '关联资产'),
             dataIndex: 'asset_ids',
             width: 140,
+            ellipsis: true,
             render: value => (value || []).length ? <Text ellipsis={{ showTooltip: true }}>{value.join(', ')}</Text> : '—'
         },
         {
@@ -94,6 +97,7 @@ export default function FactsTab({ id, reloadToken }) {
                     rowKey="id"
                     loading={resource.loading}
                     pagination={false}
+                    scroll={{ x: 960 }}
                     onRow={record => ({
                         onClick: () => setSelected(record),
                         style: { cursor: 'pointer' }

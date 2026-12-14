@@ -48,6 +48,7 @@ function SourceBrowser({ visible, id, onCancel, edit, onEdit, onSave, saving, sa
         {
             title: '证据',
             dataIndex: 'title',
+            ellipsis: true,
             render: (value, record) => (
                 <div className="assessment-list-name">
                     <Text ellipsis={{ showTooltip: true }}>{value || record.id}</Text>
@@ -125,6 +126,7 @@ function SourceBrowser({ visible, id, onCancel, edit, onEdit, onSave, saving, sa
                 rowKey="id"
                 loading={resource.loading}
                 pagination={false}
+                scroll={{ x: 780 }}
                 emptyText="没有匹配的证据记录。"
             />
             <div className="assessment-pager">
@@ -290,6 +292,7 @@ export default function AcceptanceTab({ id, criterion, canWrite, reloadToken }) 
         {
             title: '验收项',
             dataIndex: 'text',
+            ellipsis: true,
             render: (value, record) => (
                 <div className="assessment-list-name">
                     <Text ellipsis={{ showTooltip: true }}>{value || '—'}</Text>
@@ -370,6 +373,7 @@ export default function AcceptanceTab({ id, criterion, canWrite, reloadToken }) 
                     rowKey="number"
                     loading={resource.loading}
                     pagination={false}
+                    scroll={{ x: 820 }}
                     onRow={record => ({ onClick: () => openRow(record), style: { cursor: 'pointer' } })}
                     emptyText="没有符合筛选条件的验收项。"
                 />

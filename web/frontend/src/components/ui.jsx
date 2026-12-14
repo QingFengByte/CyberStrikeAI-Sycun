@@ -152,12 +152,23 @@ export function ErrorBanner({ error, onRetry }) {
     );
 }
 
+const SEVERITY_I18N_KEYS = {
+    critical: 'dashboard.severityCritical',
+    high: 'dashboard.severityHigh',
+    medium: 'dashboard.severityMedium',
+    low: 'dashboard.severityLow',
+    info: 'dashboard.severityInfo'
+};
+
 export function SeverityTag({ severity, size = 'small' }) {
-    const key = String(severity || '').toLowerCase();
+    const t = useT();
+    const key = String(severity || '').trim().toLowerCase();
+    const i18nKey = SEVERITY_I18N_KEYS[key];
+    const text = i18nKey ? t(i18nKey, null, SEVERITY_LABEL[key] || severity) : (SEVERITY_LABEL[key] || severity || '—');
     return (
         <Tag size={size} color={severityColor(key)} shape="circle" className="cs-severity-tag"
             data-severity={SEVERITY_ORDER.includes(key) ? key : undefined}>
-            {SEVERITY_LABEL[key] || severity || '—'}
+            {text}
         </Tag>
     );
 }
