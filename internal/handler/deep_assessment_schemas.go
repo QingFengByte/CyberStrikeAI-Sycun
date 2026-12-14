@@ -30,6 +30,14 @@ func assessmentPlanSchema() map[string]any {
 		"summary":  assessmentString(),
 		"question": assessmentString(),
 		"retire":   assessmentStrings(),
+		"rebind": map[string]any{
+			"type":     "array",
+			"maxItems": 16,
+			"items": assessmentObject(map[string]any{
+				"id":         assessmentString(),
+				"depends_on": assessmentStrings(),
+			}, "id", "depends_on"),
+		},
 		"steps": map[string]any{
 			"type":     "array",
 			"maxItems": 8,

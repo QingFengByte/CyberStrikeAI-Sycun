@@ -314,10 +314,11 @@ func deepAssessmentView(c *gin.Context, t *deepassessment.Task) gin.H {
 		}
 	}
 	t = &copy
+	stall := t.StallDiagnostic()
 	limit, _ := strconv.Atoi(c.Query("step_limit"))
 	offset, _ := strconv.Atoi(c.Query("step_offset"))
 	if limit <= 0 {
-		return gin.H{"task": t}
+		return gin.H{"task": t, "stall": stall}
 	}
 	if limit > 200 {
 		limit = 200
@@ -366,7 +367,7 @@ func deepAssessmentView(c *gin.Context, t *deepassessment.Task) gin.H {
 			view.Steps = append(view.Steps, steps[total-1-i])
 		}
 	}
-	return gin.H{"task": &view, "step_total": total, "step_offset": offset, "step_next_offset": end, "step_has_more": end < total, "intent_counts": counts}
+	return gin.H{"task": &view, "stall": stall, "step_total": total, "step_offset": offset, "step_next_offset": end, "step_has_more": end < total, "intent_counts": counts}
 }
 
 func (h *AgentHandler) GetDeepAssessment(c *gin.Context) {
@@ -526,24 +527,24 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 		return
 	}
 	automaticPending := deepassessment.Active(t.Status) || t.Status == "recovering" || t.Status == "waiting_retry" || t.Status == "waiting_progress"
-	if (action == "guidance" || action == "intent-guidance" || action == "intent-resume") && automaticPending && t.ExecutorID != session.UserID {
+	if (action == "guidance" || action == "intent-guidance" || action == "intent-resume" || action == "intent-unblock" || action == "intent-retire") && automaticPending && t.ExecutorID != session.UserID {
 		c.JSON(403, gin.H{"error": "请先暂停，再以当前账号继续任务后补充方向"})
 		return
 	}
-	if action == "intent-guidance" && automaticPending {
+	if (action == "intent-guidance" || action == "intent-unblock" || action == "intent-retire") && automaticPending {
 		if _, err = h.deepAssessmentRuntime.principal(t); err != nil {
 			c.JSON(403, gin.H{"error": err.Error()})
 			return
 		}
 	}
-	if action == "start" || action == "continue-stopped" || action == "reopen" || action == "answer" {
+	if action == "start" || action == "continue-stopped" || action == "reopen" || action == "resolve-deadlock" || action == "answer" {
 		if err = h.syncAssessmentAssets(assessmentActorFromSession(session), t); err != nil {
 			deepAssessmentError(c, err)
 			return
 		}
 	}
-	if action == "start" || action == "continue-stopped" || action == "reopen" || action == "answer" || action == "guidance" {
-		if (action == "continue-stopped" || action == "reopen") && !security.SessionHasPermission(c, "agent:execute") {
+	if action == "start" || action == "continue-stopped" || action == "reopen" || action == "resolve-deadlock" || action == "answer" || action == "guidance" {
+		if (action == "continue-stopped" || action == "reopen" || action == "resolve-deadlock") && !security.SessionHasPermission(c, "agent:execute") {
 			c.JSON(403, gin.H{"error": "缺少执行权限"})
 			return
 		}
@@ -581,8 +582,9 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 			}
 		}
 	}
+	var resolvedRebound, resolvedRetired []string
 	switch action {
-	case "intent-pause", "intent-resume", "intent-priority", "intent-guidance":
+	case "intent-pause", "intent-resume", "intent-priority", "intent-guidance", "intent-unblock", "intent-retire":
 		if action == "intent-resume" && automaticPending {
 			if _, err = h.deepAssessmentRuntime.principal(t); err != nil {
 				c.JSON(403, gin.H{"error": err.Error()})
@@ -590,6 +592,12 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 			}
 		}
 		err = h.deepAssessments.ControlStepAs(id, req.StepID, strings.TrimPrefix(action, "intent-"), req.Message, req.Priority, *req.Revision, session.UserID)
+	case "resolve-deadlock":
+		autoStart := true
+		if req.AutoStart != nil {
+			autoStart = *req.AutoStart
+		}
+		resolvedRebound, resolvedRetired, err = h.deepAssessments.ResolveDeadlock(id, session.UserID, *req.Revision, autoStart)
 	case "archive", "restore":
 		err = h.deepAssessments.SetArchived(id, *req.Revision, action == "archive")
 	case "start":
@@ -683,6 +691,10 @@ func (h *AgentHandler) ControlDeepAssessment(c *gin.Context) {
 		h.deepAssessmentRuntime.steer(id, req.Message)
 	}
 	response := deepAssessmentView(c, t)
+	if action == "resolve-deadlock" {
+		response["rebound"] = resolvedRebound
+		response["retired"] = resolvedRetired
+	}
 	if action == "continue-stopped" && t.Status == "waiting_input" {
 		response["start_error"] = "测评已恢复，待答复：" + t.Question
 	}

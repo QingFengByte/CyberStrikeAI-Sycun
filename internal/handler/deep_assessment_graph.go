@@ -131,14 +131,35 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 	counts := map[string]int{}
 	pending := []map[string]any{}
 	running := []map[string]any{}
+	blocked := []map[string]any{}
 	for _, s := range t.Queue() {
 		counts[s.Status]++
 		brief := map[string]any{"id": s.ID, "title": deepassessment.Clip(s.Title, 200), "priority": s.Priority, "asset_ids": s.AssetIDs, "source_ids": s.Sources, "depends_on": s.DependsOn}
 		if s.Status == "pending" && len(pending) < 16 {
+			ready := t.Ready(s) && !s.UserPaused
+			brief["ready"] = ready
+			if s.UserPaused {
+				brief["user_paused"] = true
+			} else if !ready {
+				unmet, deadlocked := t.UnmetDependencies(s)
+				if len(unmet) > 0 {
+					brief["unmet_depends_on"] = unmet
+				}
+				if deadlocked {
+					brief["dependency_deadlocked"] = true
+				}
+			}
 			pending = append(pending, brief)
 		}
 		if s.Status == "running" {
 			running = append(running, brief)
+		}
+		if (s.Status == "blocked" || s.Status == "failed" || s.Status == "interrupted") && len(blocked) < 16 {
+			entry := map[string]any{"id": s.ID, "status": s.Status, "title": deepassessment.Clip(s.Title, 160)}
+			if deps := t.DependedByPending(s.ID); len(deps) > 0 {
+				entry["blocks_pending"] = deps
+			}
+			blocked = append(blocked, entry)
 		}
 	}
 	facts, err := r.h.deepAssessments.Store.Facts(t.ID, "", 0)
@@ -149,7 +170,21 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 		facts[i].Body = ""
 		facts[i].Summary = deepassessment.Clip(facts[i].Summary, 300)
 	}
-	situation := map[string]any{"intent_counts": counts, "pending_intents": pending, "running_intents": running, "recent_facts": facts, "queue_tool": "assessment_intents"}
+	stall := t.StallDiagnostic()
+	situation := map[string]any{
+		"intent_counts":      counts,
+		"ready_intent_count": stall.ReadyCount,
+		"pending_intents":    pending,
+		"running_intents":    running,
+		"recent_facts":       facts,
+		"queue_tool":         "assessment_intents",
+	}
+	if len(blocked) > 0 {
+		situation["blocked_or_failed_intents"] = blocked
+	}
+	if stall.RunningCount == 0 && stall.ReadyCount == 0 && len(t.Steps) > 0 {
+		situation["stall_diagnostic"] = stall
+	}
 	if matrix, matErr := r.h.deepAssessments.Store.AcceptanceMatrix(t); matErr == nil && len(matrix) > 0 {
 		items := make([]map[string]any, 0, min(len(matrix), 32))
 		for i, row := range matrix {

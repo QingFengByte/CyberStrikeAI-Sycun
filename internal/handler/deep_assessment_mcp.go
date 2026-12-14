@@ -135,6 +135,7 @@ func RegisterDeepAssessmentMCPTools(mcpServer *mcp.Server, h *AgentHandler, logg
 			"coverage_counts":   cov.Counts,
 			"coverage_gaps":     cov.Gaps,
 			"acceptance":        matrix,
+			"stall_diagnostic":  t.StallDiagnostic(),
 		}
 		if principal.HasPermission("vulnerability:read") {
 			access := database.RBACListAccess{UserID: principal.UserID, Scope: principal.ScopeFor("vulnerability:read")}
@@ -257,16 +258,16 @@ func RegisterDeepAssessmentMCPTools(mcpServer *mcp.Server, h *AgentHandler, logg
 		return batchMCPJSONResult(map[string]interface{}{"task_id": t.ID, "name": t.Name, "status": t.Status, "revision": t.Revision})
 	})
 
-	// 4. deep_assessment_steer (start/pause/cancel/reopen/guidance/add_intent/set_proxy/set_concurrency)
+	// 4. deep_assessment_steer (start/pause/cancel/reopen/resolve_deadlock/guidance/add_intent/set_proxy/set_concurrency)
 	mcpServer.RegisterTool(mcp.Tool{
 		Name:             builtin.ToolDeepAssessmentSteer,
-		Description:      "控制或引导已有「深度测评」任务：支持 start、pause、cancel、reopen（原地重开已完成/已停止测评并追加目标/验收项）、guidance（补充方向）、add_intent（直接注入新探索意图）、runtime_config（热改并发、无成果止损或出口代理策略）。",
+		Description:      "控制或引导已有「深度测评」任务：支持 start、pause、cancel、reopen（原地重开已完成/已停止测评并追加目标/验收项）、resolve_deadlock（一键解除前置依赖死锁并撤下受阻分支继续执行）、guidance（补充方向）、add_intent（直接注入新探索意图）、runtime_config（热改并发、无成果止损或出口代理策略）。",
 		ShortDescription: "控制、原地重开或热调深度测评",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"assessment_id":      map[string]interface{}{"type": "string", "description": "深度测评任务 ID"},
-				"action":             map[string]interface{}{"type": "string", "enum": []string{"start", "pause", "cancel", "continue_stopped", "reopen", "guidance", "add_intent", "runtime_config"}, "description": "执行动作"},
+				"action":             map[string]interface{}{"type": "string", "enum": []string{"start", "pause", "cancel", "continue_stopped", "reopen", "resolve_deadlock", "guidance", "add_intent", "runtime_config"}, "description": "执行动作"},
 				"message":            map[string]interface{}{"type": "string", "description": "补充线索/方向说明（guidance 或 reopen 时使用）"},
 				"append_objective":   map[string]interface{}{"type": "string", "description": "reopen 时追加的新目标"},
 				"append_criteria":    map[string]interface{}{"type": "string", "description": "reopen 时追加的验收条件"},
@@ -308,6 +309,12 @@ func RegisterDeepAssessmentMCPTools(mcpServer *mcp.Server, h *AgentHandler, logg
 				return batchMCPTextResult("缺少 agent:execute 权限", true), nil
 			}
 			err = h.deepAssessments.ContinueStopped(id, principal.UserID, t.Revision)
+		case "resolve_deadlock":
+			if !principal.HasPermission("agent:execute") {
+				return batchMCPTextResult("缺少 agent:execute 权限", true), nil
+			}
+			_ = h.syncAssessmentAssets(assessmentActorFromPrincipal(principal), t)
+			_, _, err = h.deepAssessments.ResolveDeadlock(id, principal.UserID, t.Revision, true)
 		case "pause":
 			err = h.deepAssessments.Stop(id, t.Revision, false)
 		case "cancel":

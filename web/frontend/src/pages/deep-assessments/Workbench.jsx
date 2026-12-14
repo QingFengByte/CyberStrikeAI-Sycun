@@ -11,8 +11,8 @@ import {
 } from '../../components/ui';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import {
-    PERM_DELETE, PERM_WRITE, canArchive, canCancel, canContinueStopped, canDeleteTask, canPause,
-    canReopen, canRestore, canStart, needsReview, statusText, truncateText
+    PERM_DELETE, PERM_WRITE, analyzeTaskStall, canArchive, canCancel, canContinueStopped, canDeleteTask,
+    canPause, canReopen, canRestore, canStart, isActive, isTerminal, needsReview, statusText, truncateText
 } from './labels';
 import { ReopenAssessmentDrawer, RuntimeConfigDrawer } from './RuntimeConfigDrawers';
 import OverviewTab from './OverviewTab';
@@ -72,6 +72,20 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
         [hasPermission]
     );
     const activeTab = visibleTabs.some(item => item.key === tab) ? tab : 'overview';
+    const stall = useMemo(
+        () => analyzeTaskStall(task, resource.data?.stall),
+        [task, resource.data?.stall]
+    );
+    const showStallBanner = Boolean(
+        task
+        && !task.archived
+        && !task.question
+        && !needsReview(task)
+        && (
+            task.status === 'waiting_progress'
+            || (!isActive(task) && !isTerminal(task) && stall?.deadlocked_pending?.length > 0)
+        )
+    );
 
     const loadEvents = useCallback(async (initial = false) => {
         if (!initial && eventsBusyRef.current) return;
@@ -327,6 +341,53 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                     </Button>
                 </Banner>
             ) : null}
+            {showStallBanner ? (
+                <Banner
+                    type="warning"
+                    bordered
+                    closeIcon={null}
+                    className="assessment-banner"
+                    description={stall?.summary || task?.summary || '当前暂无可就绪执行的意图，可解除前置阻塞或补充新方向后继续。'}
+                >
+                    <Space wrap>
+                        {stall?.can_auto_resolve && canWrite && canExecute ? (
+                            <Button
+                                size="small"
+                                theme="solid"
+                                type="primary"
+                                loading={busy === 'resolve-deadlock'}
+                                disabled={Boolean(busy)}
+                                onClick={() => runControl('resolve-deadlock')}
+                            >
+                                一键解除阻塞并继续
+                            </Button>
+                        ) : null}
+                        {canWrite && canExecute ? (
+                            <Button
+                                size="small"
+                                disabled={Boolean(busy)}
+                                onClick={() => { setMessageMode('guidance'); setMessageText(''); }}
+                            >
+                                补充方向
+                            </Button>
+                        ) : null}
+                        <Button
+                            size="small"
+                            onClick={() => {
+                                const nextFilter = stall?.deadlocked_pending?.length ? 'pending'
+                                    : stall?.blocked_ids?.length ? 'blocked'
+                                    : stall?.failed_ids?.length ? 'failed'
+                                    : stall?.paused_ids?.length ? 'paused'
+                                    : '';
+                                setIntentFilter(nextFilter);
+                                onTabChange?.('intents');
+                            }}
+                        >
+                            查看受阻意图
+                        </Button>
+                    </Space>
+                </Banner>
+            ) : null}
 
             <Tabs
                 type="line"
@@ -358,6 +419,8 @@ export default function Workbench({ id, tab, criterion, evidencePath, evidenceSt
                         archived={Boolean(task.archived)}
                         taskStatus={task.status}
                         revision={task.revision}
+                        steps={task.steps}
+                        canExecute={canExecute}
                         onChanged={() => {
                             setReloadToken(value => value + 1);
                             resource.reload({ silent: true });

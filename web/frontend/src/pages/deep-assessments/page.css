@@ -85,6 +85,18 @@
     overflow: hidden;
 }
 
+.assessment-intent-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.assessment-intent-title-row > .semi-typography {
+    min-width: 0;
+    flex: 0 1 auto;
+}
+
 .assessment-finding-head {
     display: flex;
     align-items: center;

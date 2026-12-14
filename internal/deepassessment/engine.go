@@ -764,7 +764,11 @@ func (e *Engine) run(parent context.Context, id string) {
 			}
 			for _, s := range t.Steps {
 				if s.Status != "completed" && s.Status != "retired" {
-					waitForProgress("仍有受阻方向或依赖缺口，稍后结合已有证据重新规划。")
+					msg := t.StallDiagnostic().Summary
+					if strings.TrimSpace(msg) == "" {
+						msg = "仍有受阻方向或依赖缺口，待补充线索或调整意图状态后继续。"
+					}
+					waitForProgress(msg)
 					return
 				}
 			}

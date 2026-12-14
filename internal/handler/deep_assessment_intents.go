@@ -226,18 +226,44 @@ func (h *AgentHandler) DeepAssessmentIntents(c *gin.Context) {
 	offset, _ := strconv.Atoi(c.Query("offset"))
 	c.JSON(200, intentPage(t, c.Query("status"), offset))
 }
+
+type intentView struct {
+	deepassessment.Step
+	Ready                bool                             `json:"ready"`
+	UnmetDependsOn       []deepassessment.UnmetDependency `json:"unmet_depends_on,omitempty"`
+	DependencyDeadlocked bool                             `json:"dependency_deadlocked,omitempty"`
+	DependedBy           []string                         `json:"depended_by,omitempty"`
+}
+
 func intentPage(t *deepassessment.Task, status string, offset int) map[string]any {
 	counts := map[string]int{}
-	all := []deepassessment.Step{}
+	all := []intentView{}
 	for _, st := range t.Queue() {
 		counts[st.Status]++
-		if status == "" || st.Status == status {
-			all = append(all, st)
+		if status != "" && st.Status != status {
+			continue
 		}
+		unmet, deadlocked := t.UnmetDependencies(st)
+		all = append(all, intentView{
+			Step:                 st,
+			Ready:                t.Ready(st) && !st.UserPaused,
+			UnmetDependsOn:       unmet,
+			DependencyDeadlocked: deadlocked,
+			DependedBy:           t.DependedByPending(st.ID),
+		})
 	}
+	stall := t.StallDiagnostic()
 	offset = min(max(0, offset), len(all))
 	end := min(len(all), offset+20)
-	return map[string]any{"intents": all[offset:end], "counts": counts, "total": len(all), "next_offset": end, "has_more": end < len(all)}
+	return map[string]any{
+		"intents":     all[offset:end],
+		"counts":      counts,
+		"ready_count": stall.ReadyCount,
+		"stall":       stall,
+		"total":       len(all),
+		"next_offset": end,
+		"has_more":    end < len(all),
+	}
 }
 func assessmentIntentTools(worker bool) []agentruntime.Tool {
 	return assessmentPhaseTools(map[bool]string{true: "worker", false: "planner"}[worker])

@@ -114,3 +114,70 @@ test('mobile assessment questions preserve a failed draft and finish while the d
     await expect(drawer.getByRole('log')).toContainText('任务处于草稿状态。');
     expect(mockApi.writes().map(call => call.path)).toEqual([`${base}/question`, `${base}/question`]);
 });
+
+test('waiting_progress deadlock banner explains blocked prerequisites and supports one-click and per-intent unblock', async ({ page, mockApi }) => {
+    const base = `/api/deep-assessments/${ASSESSMENT.id}`;
+    const steps = [
+        { id: 's94', title: '探测前置接口', status: 'blocked', attempts: 3, summary: '已落库 fact:4d4f8356 后停滞' },
+        { id: 's95', title: '离线复现校验', status: 'completed', attempts: 1, summary: '完成' },
+        { id: 's99', title: '汇总复现证据链', status: 'pending', depends_on: ['s94', 's95'] },
+        { id: 's100', title: '终稿文本收口', status: 'pending', depends_on: ['s99'] }
+    ];
+    let currentTask = {
+        ...ASSESSMENT,
+        status: 'waiting_progress',
+        revision: 12,
+        summary: '仍有受阻方向或依赖缺口，待补充线索或调整意图状态后继续。',
+        steps
+    };
+    mockApi.respond('GET', base, () => ({ json: { task: currentTask } }));
+    mockApi.respond('GET', `${base}/events`, { json: { events: [] } });
+    mockApi.respond('GET', `${base}/intents`, (_entry, url) => {
+        const filter = url.searchParams.get('status') || '';
+        const list = filter ? currentTask.steps.filter(s => s.status === filter) : currentTask.steps;
+        const counts = {};
+        currentTask.steps.forEach(s => { counts[s.status] = (counts[s.status] || 0) + 1; });
+        return { json: { intents: list, counts, total: list.length } };
+    });
+    mockApi.respond('POST', `${base}/control/intent-unblock`, () => {
+        currentTask = {
+            ...currentTask,
+            revision: 13,
+            steps: currentTask.steps.map(s => (s.id === 's99' ? { ...s, depends_on: ['s95'] } : s))
+        };
+        return { json: { task: currentTask } };
+    });
+    mockApi.respond('POST', `${base}/control/resolve-deadlock`, () => {
+        currentTask = {
+            ...currentTask,
+            status: 'running',
+            revision: 14,
+            steps: currentTask.steps.map(s => (s.id === 's94' ? { ...s, status: 'retired' } : s))
+        };
+        return { json: { task: currentTask, rebound: [], retired: ['s94'] } };
+    });
+
+    await page.goto(`/static/app/#/deep-assessments?id=${currentTask.id}`);
+    const main = await ready(page);
+
+    await expect(main.getByText(/待执行意图 s99（等待 s94:受阻）/)).toBeVisible();
+    await expect(main.getByRole('button', { name: '一键解除阻塞并继续' })).toBeVisible();
+
+    await main.getByRole('button', { name: '查看受阻意图' }).click();
+    await expect(main.getByText('前置受阻: s94')).toBeVisible();
+
+    await main.getByText('汇总复现证据链', { exact: true }).click();
+    const drawer = page.getByRole('dialog');
+    await expect(drawer.getByText('s94 · 受阻')).toBeVisible();
+    await drawer.getByRole('button', { name: '解除受阻前置' }).click();
+    await expect(drawer).toHaveCount(0);
+
+    await main.getByRole('button', { name: '一键解除阻塞并继续' }).click();
+    expect(mockApi.writes().map(call => call.path)).toEqual([
+        `${base}/control/intent-unblock`,
+        `${base}/control/resolve-deadlock`
+    ]);
+    expect(mockApi.writes()[0].body).toEqual({ revision: 12, step_id: 's99' });
+    expect(mockApi.writes()[1].body).toEqual({ revision: 13 });
+    expect(mockApi.unexpected).toEqual([]);
+});

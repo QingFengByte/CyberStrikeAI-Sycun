@@ -85,6 +85,11 @@ func syncGraph(tx *sql.Tx, t *Task, step, kind, message string, eventID int64) e
 			return err
 		}
 		parents := st.DependsOn
+		if st.Status == "pending" {
+			if _, err := tx.Exec(`DELETE FROM deep_assessment_edges WHERE task_id=? AND target_id=? AND relation IN ('depends_on','plans')`, t.ID, stepNode(st.ID)); err != nil {
+				return err
+			}
+		}
 		if len(parents) == 0 {
 			if err := graphEdge(tx, t.ID, "goal", stepNode(st.ID), "plans"); err != nil {
 				return err
