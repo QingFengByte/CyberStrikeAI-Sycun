@@ -1602,6 +1602,7 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("解析配置文件失败: %w", err)
 	}
+	applyDefaultProjectConfig(data, &cfg)
 	if err := cfg.Proxy.Validate(); err != nil {
 		return nil, err
 	}
@@ -1699,6 +1700,22 @@ func Load(path string) (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+func applyDefaultProjectConfig(data []byte, cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	var raw struct {
+		Project *struct {
+			Enabled *bool `yaml:"enabled"`
+		} `yaml:"project"`
+	}
+	if err := yaml.Unmarshal(data, &raw); err == nil {
+		if raw.Project == nil || raw.Project.Enabled == nil {
+			cfg.Project.Enabled = true
+		}
+	}
 }
 
 func validateOpenAIOutputLimits(openAI OpenAIConfig) error {

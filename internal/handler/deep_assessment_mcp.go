@@ -189,7 +189,10 @@ func RegisterDeepAssessmentMCPTools(mcpServer *mcp.Server, h *AgentHandler, logg
 		if name == "" {
 			name = deepassessment.Clip(objective, 80)
 		}
-		projectID := strings.TrimSpace(mcpArgString(args, "project_id"))
+		projectID, resolveErr := h.resolveMCPToolProjectID(ctx, mcpArgString(args, "project_id"), "project:read", false)
+		if resolveErr != nil {
+			return batchMCPTextResult(resolveErr.Error(), true), nil
+		}
 		if projectID != "" {
 			if !principal.HasPermission("project:read") || !h.db.UserCanAccessResource(principal.UserID, principal.ScopeFor("project:read"), "project", projectID) {
 				return batchMCPTextResult("无权访问指定项目", true), nil

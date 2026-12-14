@@ -199,6 +199,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	// 注册漏洞记录工具
 	registerVulnerabilityTools(mcpServer, db, log.Logger)
 	registerAssetTools(mcpServer, db, log.Logger)
+	registerProjectScopeTools(mcpServer, db, log.Logger)
 	registerProjectFactTools(mcpServer, db, cfg, log.Logger)
 	registerVisionTools(mcpServer, cfg, log.Logger)
 	registerASMTools(mcpServer, asmService, db, log.Logger)
@@ -731,6 +732,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	vulnerabilityRegistrar := func() error {
 		registerVulnerabilityTools(mcpServer, db, log.Logger)
 		registerAssetTools(mcpServer, db, log.Logger)
+		registerProjectScopeTools(mcpServer, db, log.Logger)
 		registerProjectFactTools(mcpServer, db, cfg, log.Logger)
 		registerVisionTools(mcpServer, cfg, log.Logger)
 		return nil

@@ -32,7 +32,8 @@ const (
 	ToolASMImportAssets          = "asm_import_assets"
 	ToolASMImportVulnerabilities = "asm_import_vulnerabilities"
 
-	// 项目黑板（事实）工具
+	// 项目范围与黑板（事实）工具
+	ToolGetProjectScope      = "get_project_scope"
 	ToolUpsertProjectFact    = "upsert_project_fact"
 	ToolGetProjectFact       = "get_project_fact"
 	ToolListProjectFacts     = "list_project_facts"
@@ -132,6 +133,7 @@ func IsBuiltinTool(toolName string) bool {
 		ToolASMManageTask,
 		ToolASMImportAssets,
 		ToolASMImportVulnerabilities,
+		ToolGetProjectScope,
 		ToolUpsertProjectFact,
 		ToolGetProjectFact,
 		ToolListProjectFacts,
@@ -218,6 +220,7 @@ func GetAllBuiltinTools() []string {
 		ToolASMManageTask,
 		ToolASMImportAssets,
 		ToolASMImportVulnerabilities,
+		ToolGetProjectScope,
 		ToolUpsertProjectFact,
 		ToolGetProjectFact,
 		ToolListProjectFacts,

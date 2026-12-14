@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"cyberstrike-ai/internal/agentruntime"
+	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/deepassessment"
 	"cyberstrike-ai/internal/multiagent"
+	"cyberstrike-ai/internal/project"
 	"github.com/google/uuid"
 )
 
@@ -206,6 +208,13 @@ func (r *deepAssessmentRuntime) runDecomposeOnce(ctx context.Context, cfg anyCon
 	}
 	contextBlock := fmt.Sprintf("目标:\n%s\n\n补充限制与排除项:\n%s\n\n原始验收条件（保持原样不改写）:\n%s\n\n已识别目标主机: %s",
 		t.Objective, scopeText, t.Criteria, strings.Join(targets, ", "))
+	if strings.TrimSpace(t.ProjectID) != "" && r.h != nil && r.h.db != nil {
+		if proj, projErr := r.h.db.GetProject(t.ProjectID); projErr == nil && proj != nil && proj.Status != database.ProjectStatusArchived {
+			if projScope := strings.TrimSpace(project.BuildScopeBlock(proj)); projScope != "" {
+				contextBlock += "\n\n" + projScope
+			}
+		}
+	}
 
 	var metricsErr error
 	res, err := multiagent.RunNativeControl(callCtx, runCfg, t.ID+"/goals/"+uuid.NewString(),

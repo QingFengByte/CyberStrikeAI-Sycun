@@ -12,6 +12,7 @@ import (
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/deepassessment"
 	"cyberstrike-ai/internal/mcp"
+	"cyberstrike-ai/internal/project"
 	"cyberstrike-ai/internal/security"
 	"cyberstrike-ai/internal/surfaceingest"
 	"go.uber.org/zap"
@@ -189,6 +190,8 @@ func (h *AgentHandler) IngestMCPSurface(ctx context.Context, tool, executionID, 
 		}
 	}
 	if tool == "create_asset" || tool == "update_asset" || tool == "delete_asset" || tool == "query_assets" || tool == "get_asset" ||
+		tool == "get_project_scope" || tool == "list_project_facts" || tool == "get_project_fact" || tool == "search_project_facts" ||
+		tool == "upsert_project_fact" || tool == "deprecate_project_fact" || tool == "restore_project_fact" || tool == "project_credentials" ||
 		(strings.HasPrefix(tool, "asm_") && tool != "asm_list_assets") {
 		return
 	}
@@ -380,14 +383,8 @@ func (h *AgentHandler) assessmentAssetPreview(t *deepassessment.Task, access dat
 }
 
 func projectScopeHosts(raw string) (targets, exclude string) {
-	var payload struct {
-		Targets []string `json:"targets"`
-		Exclude []string `json:"exclude"`
-	}
-	if json.Unmarshal([]byte(strings.TrimSpace(raw)), &payload) != nil {
-		return "", ""
-	}
-	return strings.Join(payload.Targets, "\n"), strings.Join(payload.Exclude, "\n")
+	parsed := project.ParseProjectScope(raw)
+	return strings.Join(parsed.Targets, "\n"), strings.Join(parsed.Exclude, "\n")
 }
 
 func surfaceHost(hit deepassessment.SurfaceHit) string {

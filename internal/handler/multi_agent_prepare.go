@@ -113,6 +113,11 @@ func (h *AgentHandler) prepareMultiAgentSession(req *ChatRequest, c *gin.Context
 		if hasSession {
 			_ = h.db.SetResourceOwner("conversation", conversationID, session.UserID)
 			_ = h.db.AssignResourceToUser(session.UserID, "conversation", conversationID)
+			if projectID != "" && session.Permissions["asset:write"] {
+				_, _ = h.db.SyncProjectPrecipitatedAssets(projectID, session.UserID, session.ScopeFor("asset:write") == database.RBACScopeAll)
+			}
+		} else if projectID != "" {
+			_, _ = h.db.SyncProjectPrecipitatedAssets(projectID, "", true)
 		}
 	} else {
 		if exists, err := h.db.ConversationExists(conversationID); err != nil || !exists {
@@ -176,6 +181,7 @@ func (h *AgentHandler) prepareMultiAgentSession(req *ChatRequest, c *gin.Context
 			builtin.ToolListVulnerabilities,
 			builtin.ToolGetVulnerability,
 			builtin.ToolUpdateVulnerabilityStatus,
+			builtin.ToolGetProjectScope,
 			builtin.ToolUpsertProjectFact,
 			builtin.ToolGetProjectFact,
 			builtin.ToolListProjectFacts,

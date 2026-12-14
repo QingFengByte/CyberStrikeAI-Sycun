@@ -169,6 +169,8 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 			return nil
 		case builtin.ToolDeleteAsset:
 			return resource("asset:delete", "asset", "id")
+		case builtin.ToolGetProjectScope:
+			return authorizeProjectScopeReadTool(ctx, principal, db, args)
 		case builtin.ToolUpsertProjectFact, builtin.ToolDeprecateProjectFact, builtin.ToolRestoreProjectFact:
 			return authorizeProjectTool(ctx, principal, db, "project:write")
 		case builtin.ToolGetProjectFact, builtin.ToolListProjectFacts, builtin.ToolSearchProjectFacts, builtin.ToolProjectCredentials:
@@ -227,10 +229,7 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 			if err := require("tasks:write"); err != nil {
 				return err
 			}
-			if projectID := mcpAuthorizationString(args, "project_id"); projectID != "" && (db == nil || !db.UserCanAccessResource(principal.UserID, principal.ScopeFor("tasks:write"), "project", projectID)) {
-				return fmt.Errorf("no access to project %s", projectID)
-			}
-			return nil
+			return authorizeOptionalProjectRef(ctx, principal, db, args, "tasks:write")
 		case builtin.ToolBatchTaskDelete, builtin.ToolBatchTaskRemove:
 			return resource("tasks:delete", "batch_task", "queue_id")
 		case builtin.ToolBatchTaskStart, builtin.ToolBatchTaskRerun, builtin.ToolBatchTaskPause,
@@ -250,10 +249,7 @@ func mcpToolAuthorizer(db *database.DB) func(context.Context, string, map[string
 					return err
 				}
 			}
-			if projectID := mcpAuthorizationString(args, "project_id"); projectID != "" && (db == nil || !db.UserCanAccessResource(principal.UserID, principal.ScopeFor("project:read"), "project", projectID)) {
-				return fmt.Errorf("no access to project %s", projectID)
-			}
-			return nil
+			return authorizeOptionalProjectRef(ctx, principal, db, args, "project:read")
 		case builtin.ToolDeepAssessmentSteer:
 			if err := resource("assessments:write", "deep_assessment", "assessment_id"); err != nil {
 				return err
@@ -515,6 +511,76 @@ func mcpAuthorizationStrings(args map[string]interface{}, key string) []string {
 		}
 	}
 	return values
+}
+
+func authorizeOptionalProjectRef(ctx context.Context, principal authctx.Principal, db *database.DB, args map[string]interface{}, permission string) error {
+	boundID, _ := resolveBoundProjectIDForTool(db, ctx)
+	reqProject := mcpAuthorizationString(args, "project_id")
+	if boundID != "" {
+		if !principal.HasPermission(permission) || db == nil || !db.UserCanAccessResource(principal.UserID, principal.ScopeFor(permission), "project", boundID) {
+			return fmt.Errorf("no access to project %s", boundID)
+		}
+		if reqProject != "" && reqProject != boundID {
+			if proj, err := db.GetProject(boundID); err != nil || proj == nil || !strings.EqualFold(strings.TrimSpace(proj.Name), reqProject) {
+				return fmt.Errorf("project %s is outside the current conversation project %s", reqProject, boundID)
+			}
+		}
+		return nil
+	}
+	if reqProject == "" {
+		return nil
+	}
+	if db == nil || !principal.HasPermission(permission) {
+		return fmt.Errorf("no access to project %s", reqProject)
+	}
+	if _, err := db.GetProject(reqProject); err == nil {
+		if !db.UserCanAccessResource(principal.UserID, principal.ScopeFor(permission), "project", reqProject) {
+			return fmt.Errorf("no access to project %s", reqProject)
+		}
+	}
+	return nil
+}
+
+func authorizeProjectScopeReadTool(ctx context.Context, principal authctx.Principal, db *database.DB, args map[string]interface{}) error {
+	if !principal.HasPermission("project:read") {
+		return fmt.Errorf("missing permission project:read")
+	}
+	if db == nil {
+		return fmt.Errorf("project database unavailable")
+	}
+	scope := principal.ScopeFor("project:read")
+	conversationID := mcpAuthorizationConversationID(ctx)
+	if conversationID != "" && !db.UserCanAccessResource(principal.UserID, scope, "conversation", conversationID) {
+		return fmt.Errorf("no access to conversation %s", conversationID)
+	}
+	boundProjectID := strings.TrimSpace(mcp.MCPProjectIDFromContext(ctx))
+	if boundProjectID == "" && conversationID != "" {
+		resolved, err := db.GetConversationProjectID(conversationID)
+		if err != nil {
+			return fmt.Errorf("no access to project: %w", err)
+		}
+		boundProjectID = strings.TrimSpace(resolved)
+	}
+	reqProjectID := mcpAuthorizationString(args, "project_id")
+	if boundProjectID != "" {
+		if !db.UserCanAccessResource(principal.UserID, scope, "project", boundProjectID) {
+			return fmt.Errorf("no access to project %s", boundProjectID)
+		}
+		if reqProjectID != "" && reqProjectID != boundProjectID {
+			if proj, err := db.GetProject(boundProjectID); err != nil || proj == nil || !strings.EqualFold(strings.TrimSpace(proj.Name), reqProjectID) {
+				return fmt.Errorf("project %s is outside the current conversation project %s", reqProjectID, boundProjectID)
+			}
+		}
+		return nil
+	}
+	if reqProjectID != "" {
+		if _, err := db.GetProject(reqProjectID); err == nil {
+			if !db.UserCanAccessResource(principal.UserID, scope, "project", reqProjectID) {
+				return fmt.Errorf("no access to project %s", reqProjectID)
+			}
+		}
+	}
+	return nil
 }
 
 func authorizeProjectTool(ctx context.Context, principal authctx.Principal, db *database.DB, permission string) error {

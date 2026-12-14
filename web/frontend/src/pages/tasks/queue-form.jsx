@@ -64,7 +64,7 @@ export default function QueueFormModal({ visible, onCancel, onCreated }) {
         api.get('/assets/collections', { project_id: form.projectId })
             .then(payload => { if (!cancelled) setCollections(Array.isArray(payload?.collections) ? payload.collections : []); })
             .catch(() => { if (!cancelled) setCollections([]); });
-        api.get('/assets', { project_id: form.projectId, page: 1, page_size: 1 })
+        api.get('/assets', { project_id: form.projectId, page: 1, page_size: 1, sync_project_scope: 1 })
             .then(payload => { if (!cancelled) setAssetTotal(Number.isFinite(Number(payload?.total)) ? Number(payload.total) : 0); })
             .catch(() => { if (!cancelled) setAssetTotal(null); });
         return () => { cancelled = true; };

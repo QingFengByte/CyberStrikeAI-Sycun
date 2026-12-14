@@ -12,6 +12,7 @@ import (
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/mcp"
 	"cyberstrike-ai/internal/mcp/builtin"
+	"cyberstrike-ai/internal/project"
 
 	"go.uber.org/zap"
 )
@@ -106,6 +107,15 @@ func registerAssetTools(server *mcp.Server, db *database.DB, logger *zap.Logger)
 			// 对话绑定项目后，项目范围是服务端强制边界；不能通过工具参数扩大或切换范围。
 			filter.ProjectID = projectID
 		}
+		var scopeHeader string
+		if strings.TrimSpace(filter.ProjectID) != "" {
+			syncProjectScopeAssetsFromToolCtx(ctx, db, filter.ProjectID, projectScoped)
+			if projectScoped || canReadProjectInToolCtx(ctx, db, filter.ProjectID) {
+				if proj, pErr := db.GetProject(filter.ProjectID); pErr == nil && proj != nil && strings.TrimSpace(proj.ScopeJSON) != "" {
+					scopeHeader = formatCompactProjectScopeSummary(proj)
+				}
+			}
+		}
 		items, total, err := db.ListAssets(pageSize, (page-1)*pageSize, filter, assetAccessOnly(ctx, "asset:read"))
 		if err != nil {
 			return textResult("错误: "+err.Error(), true), nil
@@ -115,6 +125,10 @@ func registerAssetTools(server *mcp.Server, db *database.DB, logger *zap.Logger)
 			totalPages = 1
 		}
 		var b strings.Builder
+		if scopeHeader != "" {
+			b.WriteString(scopeHeader)
+			b.WriteByte('\n')
+		}
 		b.WriteString(fmt.Sprintf("资产查询：第 %d/%d 页，本页 %d 条，共 %d 条，page_size=%d\n", page, totalPages, len(items), total, pageSize))
 		for _, asset := range items {
 			b.WriteString(formatAssetListItem(asset))
@@ -425,6 +439,45 @@ func stringSliceArg(raw interface{}) ([]string, error) {
 		return nil, fmt.Errorf("最多 50 个标签")
 	}
 	return values, nil
+}
+
+func canReadProjectInToolCtx(ctx context.Context, db *database.DB, projectID string) bool {
+	if db == nil || strings.TrimSpace(projectID) == "" {
+		return false
+	}
+	principal, ok := authctx.PrincipalFromContext(ctx)
+	if !ok {
+		return true
+	}
+	return principal.HasPermission("project:read") &&
+		db.UserCanAccessResource(principal.UserID, principal.ScopeFor("project:read"), "project", strings.TrimSpace(projectID))
+}
+
+func formatCompactProjectScopeSummary(proj *database.Project) string {
+	if proj == nil || strings.TrimSpace(proj.ScopeJSON) == "" {
+		return ""
+	}
+	parsed := project.ParseProjectScope(proj.ScopeJSON)
+	if !parsed.ValidJSON || (!parsed.HasKnownFields) {
+		return ""
+	}
+	var parts []string
+	if len(parsed.Targets) > 0 {
+		parts = append(parts, "targets=["+strings.Join(parsed.Targets, ", ")+"]")
+	}
+	if len(parsed.Exclude) > 0 {
+		parts = append(parts, "exclude=["+strings.Join(parsed.Exclude, ", ")+"]")
+	}
+	if parsed.StrictTargets {
+		parts = append(parts, "strict_targets=true")
+	}
+	if parsed.Notes != "" {
+		parts = append(parts, "notes="+truncateRunes(strings.ReplaceAll(parsed.Notes, "\n", " "), 300))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("项目测试范围（project: %s, id: %s）：%s", truncateRunes(proj.Name, 120), proj.ID, strings.Join(parts, " | "))
 }
 
 func assetAccessOnly(ctx context.Context, permission string) database.RBACListAccess {

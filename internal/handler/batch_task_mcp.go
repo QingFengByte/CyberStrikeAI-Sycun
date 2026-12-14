@@ -223,7 +223,10 @@ func RegisterBatchTaskMCPTools(mcpServer *mcp.Server, h *AgentHandler, logger *z
 		if !ok {
 			executeNow = false
 		}
-		projectID := strings.TrimSpace(mcpArgString(args, "project_id"))
+		projectID, resolveErr := h.resolveMCPToolProjectID(ctx, mcpArgString(args, "project_id"), "tasks:write", true)
+		if resolveErr != nil {
+			return batchMCPTextResult(resolveErr.Error(), true), nil
+		}
 		if principal, ok := authctx.PrincipalFromContext(ctx); ok && projectID != "" && principal.ScopeFor("tasks:write") != database.RBACScopeAll {
 			if h.db == nil || !h.db.UserCanAccessResource(principal.UserID, principal.ScopeFor("tasks:write"), "project", projectID) {
 				return batchMCPTextResult("无权访问目标项目", true), nil

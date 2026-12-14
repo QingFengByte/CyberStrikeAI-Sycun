@@ -13,7 +13,10 @@ import (
 
 var factKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]*$`)
 
-const ProjectStatusArchived = "archived"
+const (
+	ProjectStatusActive   = "active"
+	ProjectStatusArchived = "archived"
+)
 
 var ErrProjectNotFound = errors.New("项目不存在")
 

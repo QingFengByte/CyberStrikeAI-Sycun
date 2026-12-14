@@ -62,7 +62,7 @@ func BuildFactIndexBlock(db *database.DB, projectID string, cfg config.ProjectCo
 	maxRunes := cfg.FactIndexMaxRunesEffective()
 	header := fmt.Sprintf("## 项目黑板索引（project: %s, id: %s）\n", indexField(proj.Name), proj.ID)
 	if len(facts) == 0 {
-		content := header + "（暂无事实。对话或任务开始时黑板通常是空的，目标、资产和范围以用户在本对话中的说明为准。）\n" + factIndexFooterEmpty
+		content := header + "（暂无事实。对话或任务开始时黑板通常是空的，目标、资产和范围以用户在本对话中的说明为准；若项目设置已配置 operator scope_json 的 targets，同样属于本项目授权目标。）\n" + factIndexFooterEmpty
 		if len([]rune(wrapFactIndexBlock(content+"\n\n"+resume))) <= maxRunes {
 			return wrapFactIndexBlock(content + "\n\n" + resume), nil
 		}

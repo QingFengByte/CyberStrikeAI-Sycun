@@ -212,10 +212,10 @@ func BuildTargetScopeGuardFromScopeJSON(scopeJSON string) *TargetScopeGuard {
 		}
 		return g
 	}
-	for _, ex := range payload.Exclude {
+	for _, ex := range FilterScopeEntries(payload.Exclude) {
 		g.exclude.addText(ex)
 	}
-	for _, target := range payload.Targets {
+	for _, target := range FilterScopeEntries(payload.Targets) {
 		g.allow.addText(target)
 	}
 	for _, c := range payload.Constraints {
@@ -426,11 +426,16 @@ func ScopeToolPolicy(toolName string) ScopeCheckMode {
 	}
 	switch name {
 	case "record_vulnerability", "list_vulnerabilities", "get_vulnerability", "update_vulnerability_status",
-		"create_asset", "update_asset", "query_assets", "list_assets", "delete_asset",
-		"record_coverage", "lookup_security_taxonomy",
+		"create_asset", "get_asset", "update_asset", "query_assets", "list_assets", "delete_asset", "complete_asset_scan",
+		"get_project_scope", "upsert_project_fact", "get_project_fact", "list_project_facts", "search_project_facts",
+		"deprecate_project_fact", "restore_project_fact", "project_credentials",
+		"list_knowledge_risk_types", "search_knowledge_base", "lookup_security_taxonomy",
+		"get_tool_execution", "wait_tool_execution", "cancel_tool_execution",
+		"batch_task_list", "batch_task_get", "deep_assessment_list", "deep_assessment_review",
+		"record_coverage",
 		"read_http_evidence", "bind_http_evidence",
 		"read_file", "write_file", "edit_file", "ls", "glob", "grep",
-		"TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "write_todos", "skill",
+		"TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "write_todos", "skill", "tool_search", "task", "exit", "transfer_to_agent",
 		"analyze_image", "manage_webshell_list", "c2_list_listeners", "c2_list_sessions":
 		return ScopeCheckSkip
 	case "web_search", "web_fetch":

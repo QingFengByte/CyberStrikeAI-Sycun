@@ -23,12 +23,36 @@ type projectScopeJSON struct {
 	Exclude []string `json:"exclude"`
 }
 
+func isNoopScopeEntry(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "none", "n/a", "na", "null", "nil", "-", "—", "无", "暂无":
+		return true
+	default:
+		return false
+	}
+}
+
+func filterProjectScopeEntries(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if !isNoopScopeEntry(trimmed) {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 func parseProjectScopeTargets(raw string) (targets, exclude string) {
 	var payload projectScopeJSON
 	if json.Unmarshal([]byte(strings.TrimSpace(raw)), &payload) != nil {
 		return "", ""
 	}
-	return strings.Join(payload.Targets, "\n"), strings.Join(payload.Exclude, "\n")
+	return strings.Join(filterProjectScopeEntries(payload.Targets), "\n"),
+		strings.Join(filterProjectScopeEntries(payload.Exclude), "\n")
 }
 
 func isStructuredTargetFact(category, factKey string) bool {
@@ -116,7 +140,10 @@ func isEndpointValidationError(err error) bool {
 func shouldSkipSurfaceIngestTool(toolName string) bool {
 	tool := strings.ToLower(strings.TrimSpace(toolName))
 	switch tool {
-	case "create_asset", "update_asset", "delete_asset", "query_assets", "get_asset", "web_search", "web_fetch":
+	case "create_asset", "update_asset", "delete_asset", "query_assets", "get_asset",
+		"get_project_scope", "list_project_facts", "get_project_fact", "search_project_facts",
+		"upsert_project_fact", "deprecate_project_fact", "restore_project_fact", "project_credentials",
+		"web_search", "web_fetch":
 		return true
 	}
 	if strings.HasPrefix(tool, "asm_") && tool != "asm_list_assets" {

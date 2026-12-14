@@ -71,7 +71,11 @@ func factRecordingGuidanceBlock() string {
 func FactRecordingBlackboardSection(coordinatorDelegate bool) string {
 	var b strings.Builder
 	b.WriteString("## 项目黑板（事实）与漏洞记录（分离）\n\n")
-	b.WriteString("当前对话若已绑定项目，系统会自动注入「项目黑板索引」（仅 fact_key + 摘要）。**摘要不足时必须调用 ")
+	b.WriteString("当前对话若已绑定项目，系统会自动注入「项目测试范围」（operator scope_json：targets / exclude / notes）与「项目黑板索引」（仅 fact_key + 摘要）；准备任务或引用项目目标时也可调用 ")
+	b.WriteString(builtin.ToolGetProjectScope)
+	b.WriteString("（及 ")
+	b.WriteString(builtin.ToolQueryAssets)
+	b.WriteString("）核对项目范围与目标清单。**摘要不足时必须调用 ")
 	b.WriteString(builtin.ToolGetProjectFact)
 	b.WriteString("(fact_key) 获取 body，禁止凭摘要臆造细节。**\n\n")
 	b.WriteString(factRecordingIncrementalRhythmBuiltin(coordinatorDelegate, false))
@@ -111,7 +115,7 @@ func FactRecordingSubAgentSection() string {
 func FactRecordingBlackboardSectionMarkdown(coordinatorDelegate bool) string {
 	var b strings.Builder
 	b.WriteString("## 项目黑板（事实）与漏洞记录（分离）\n\n")
-	b.WriteString("当前对话若已绑定项目，系统会自动注入「项目黑板索引」（仅 `fact_key` + 摘要）。**摘要不足时必须调用 `get_project_fact(fact_key)` 获取 body，禁止凭摘要臆造细节。**\n\n")
+	b.WriteString("当前对话若已绑定项目，系统会自动注入「项目测试范围」（operator `scope_json`：`targets` / `exclude` / `notes`）与「项目黑板索引」（仅 `fact_key` + 摘要）；准备任务或引用项目目标时也可调用 `get_project_scope`（及 `query_assets`）核对项目范围与目标清单。**摘要不足时必须调用 `get_project_fact(fact_key)` 获取 body，禁止凭摘要臆造细节。**\n\n")
 	b.WriteString(FactRecordingIncrementalRhythmMarkdown(coordinatorDelegate, false))
 	b.WriteString("\n\n")
 	b.WriteString("- **环境/目标/认证等认知**（非正式漏洞）：使用 **`upsert_project_fact`**，`fact_key` 建议 `category/slug`（如 `target/primary_domain`），同 key 覆盖更新；body 记端口/版本/凭据特征与证据来源。\n")

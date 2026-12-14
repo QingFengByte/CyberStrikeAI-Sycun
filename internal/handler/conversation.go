@@ -112,7 +112,12 @@ func (h *ConversationHandler) CreateConversation(c *gin.Context) {
 		_ = h.db.AssignResourceToUser(session.UserID, "conversation", conv.ID)
 		if conv.ProjectID != "" {
 			_ = h.db.AssignResourceToUser(session.UserID, "project", conv.ProjectID)
+			if security.SessionHasPermission(c, "asset:write") {
+				_, _ = h.db.SyncProjectPrecipitatedAssets(conv.ProjectID, session.UserID, session.ScopeFor("asset:write") == database.RBACScopeAll)
+			}
 		}
+	} else if conv.ProjectID != "" {
+		_, _ = h.db.SyncProjectPrecipitatedAssets(conv.ProjectID, "", true)
 	}
 
 	c.JSON(http.StatusOK, conv)

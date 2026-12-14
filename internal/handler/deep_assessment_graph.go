@@ -10,6 +10,7 @@ import (
 	"cyberstrike-ai/internal/agentruntime"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/deepassessment"
+	"cyberstrike-ai/internal/project"
 	"cyberstrike-ai/internal/promptguard"
 	"cyberstrike-ai/internal/security"
 	"github.com/gin-gonic/gin"
@@ -224,6 +225,7 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 		}
 	}
 	var projectScopeJSON string
+	var projectScopeBlock string
 	var projectLessons string
 	if strings.TrimSpace(t.ProjectID) != "" && p.HasPermission("project:read") {
 		proj, projErr := r.h.db.GetProject(t.ProjectID)
@@ -236,6 +238,7 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 		if proj != nil && proj.Status == database.ProjectStatusArchived {
 			situation["project_archived"] = true
 		} else if proj != nil {
+			projectScopeBlock = strings.TrimSpace(project.BuildScopeBlock(proj))
 			rows, factErr := r.h.db.ListProjectFacts(t.ProjectID, database.ProjectFactListFilter{
 				ExcludeDeprecated:          true,
 				RestrictContextCheckpoints: true,
@@ -296,6 +299,11 @@ func (r *deepAssessmentRuntime) context(t *deepassessment.Task) (string, error) 
 	out.WriteString(env.Intro())
 	out.WriteString("\n")
 	out.WriteString(deepAssessmentContext(t))
+	if projectScopeBlock != "" {
+		out.WriteString("\n")
+		out.WriteString(projectScopeBlock)
+		out.WriteString("\n")
+	}
 	out.WriteString(policyBlock)
 	out.WriteString("\n")
 	out.WriteString(env.Wrap("situation", "预取持久态势（完整队列/事实按需分页读取）：\n"+string(state)))

@@ -1033,7 +1033,7 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 				name, _ := d["toolName"].(string)
 				success, _ := d["success"].(bool)
 				switch name {
-				case "assessment_checkpoint", "assessment_result", "assessment_memory", "assessment_trace", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "skill":
+				case "assessment_checkpoint", "assessment_result", "assessment_memory", "assessment_trace", "get_project_scope", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "skill":
 				default:
 					if success {
 						observed.Store(true)
@@ -1314,7 +1314,7 @@ func assessmentAllowedDuringWrapup(name string) bool {
 	}
 	switch name {
 	case "record_vulnerability", "list_vulnerabilities", "get_vulnerability", "update_vulnerability_status",
-		"create_asset", "update_asset", "lookup_security_taxonomy", "upsert_project_fact", "get_project_fact", "list_project_facts":
+		"create_asset", "update_asset", "lookup_security_taxonomy", "get_project_scope", "upsert_project_fact", "get_project_fact", "list_project_facts":
 		return true
 	}
 	return false

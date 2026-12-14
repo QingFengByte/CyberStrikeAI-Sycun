@@ -309,6 +309,14 @@ func registerProjectFactTools(mcpServer *mcp.Server, db *database.DB, cfg *confi
 			return textResult("错误: "+err.Error(), true), nil
 		}
 		var b strings.Builder
+		if offset == 0 && strings.TrimSpace(filter.Category) == "" && strings.TrimSpace(filter.SourceConversationID) == "" {
+			if proj, pErr := db.GetProject(projectID); pErr == nil && proj != nil {
+				if summary := formatCompactProjectScopeSummary(proj); summary != "" {
+					b.WriteString(summary)
+					b.WriteByte('\n')
+				}
+			}
+		}
 		b.WriteString(fmt.Sprintf("共 %d 条（limit=%d offset=%d）:\n", len(list), limit, offset))
 		for _, f := range list {
 			b.WriteString(fmt.Sprintf("- [%s] %s — %s (%s)\n", f.FactKey, f.Category, f.Summary, f.Confidence))

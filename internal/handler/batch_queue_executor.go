@@ -178,6 +178,13 @@ func (h *AgentHandler) executeOneBatchSubTask(queueID string, queue *BatchTaskQu
 			return
 		}
 	} else if projectID := strings.TrimSpace(queue.ProjectID); projectID != "" && access.Permissions["asset:read"] {
+		if access.Permissions["asset:write"] {
+			writeScope := access.Scope
+			if value := strings.TrimSpace(access.PermissionScopes["asset:write"]); value != "" {
+				writeScope = value
+			}
+			_, _ = h.db.SyncProjectPrecipitatedAssets(projectID, access.User.ID, writeScope == database.RBACScopeAll)
+		}
 		assetScope := access.Scope
 		if value := strings.TrimSpace(access.PermissionScopes["asset:read"]); value != "" {
 			assetScope = value

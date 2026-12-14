@@ -74,6 +74,7 @@ func (h *ProjectHandler) CreateProject(c *gin.Context) {
 		_ = h.db.SetResourceOwner("project", created.ID, session.UserID)
 		_ = h.db.AssignResourceToUser(session.UserID, "project", created.ID)
 	}
+	h.syncProjectScopeAssetsForContext(c, created)
 	c.JSON(http.StatusOK, created)
 }
 
@@ -219,7 +220,23 @@ func (h *ProjectHandler) UpdateProject(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	if req.ScopeJSON != nil || (req.Status != nil && *req.Status == database.ProjectStatusActive) {
+		h.syncProjectScopeAssetsForContext(c, p)
+	}
 	c.JSON(http.StatusOK, p)
+}
+
+func (h *ProjectHandler) syncProjectScopeAssetsForContext(c *gin.Context, p *database.Project) {
+	if h == nil || h.db == nil || p == nil || p.Status == database.ProjectStatusArchived || strings.TrimSpace(p.ScopeJSON) == "" {
+		return
+	}
+	if session, ok := security.CurrentSession(c); ok {
+		if security.SessionHasPermission(c, "asset:write") {
+			_, _ = h.db.SyncProjectPrecipitatedAssets(p.ID, session.UserID, session.ScopeFor("asset:write") == database.RBACScopeAll)
+		}
+		return
+	}
+	_, _ = h.db.SyncProjectPrecipitatedAssets(p.ID, "", true)
 }
 
 func (h *ProjectHandler) SetAudit(service *audit.Service) { h.audit = service }
