@@ -8,8 +8,8 @@ import { ErrorBanner, SectionCard, toastSuccess } from '../../../components/ui';
 import { Hint, LoadingBlock, PermissionBanner } from './common';
 
 const { Text } = Typography;
-const providers = ['duckduckgo', 'brave', 'tavily', 'deepseek'];
-const names = { duckduckgo: 'DuckDuckGo', brave: 'Brave', tavily: 'Tavily', deepseek: 'DeepSeek' };
+const providers = ['duckduckgo', 'brave', 'tavily', 'deepseek', 'keenable'];
+const names = { duckduckgo: 'DuckDuckGo', brave: 'Brave', tavily: 'Tavily', deepseek: 'DeepSeek', keenable: 'Keenable' };
 const initial = { enabled: false, provider: 'duckduckgo', max_results: 5, timeout_seconds: 30, proxy_url: '' };
 
 export default function WebSearchSection() {
@@ -69,7 +69,7 @@ export default function WebSearchSection() {
                 <div className="settings-field">
                     <Text id="web-search-provider-label" type="tertiary" size="small">{tr('provider')}</Text>
                     <Select aria-labelledby="web-search-provider-label" value={provider} disabled={locked} style={{ width: '100%' }}
-                        onChange={value => update('provider', value)} optionList={providers.map(value => ({ value, label: `${names[value]} · ${tr(value === 'duckduckgo' ? 'noKey' : 'needsKey')}` }))} />
+                        onChange={value => update('provider', value)} optionList={providers.map(value => ({ value, label: `${names[value]} · ${tr(value === 'duckduckgo' ? 'noKey' : value === 'keenable' ? 'optionalKey' : 'needsKey')}` }))} />
                 </div>
                 <label className="settings-field">
                     <Text type="tertiary" size="small">{tr('maxResults')}</Text>
@@ -86,12 +86,13 @@ export default function WebSearchSection() {
                             placeholder={tr(keySet ? 'keyPlaceholder' : 'enterKey')} onChange={v => { setKeys(prev => ({ ...prev, [keyField]: v })); setProbe(null); }} />
                     </label>
                     <Space wrap>
-                        <Tag color={keySet ? 'green' : 'grey'}>{tr(keySet ? 'keySet' : 'keyMissing')}</Tag>
+                        <Tag color={keySet ? 'green' : 'grey'}>{tr(keySet ? 'keySet' : provider === 'keenable' ? 'keylessActive' : 'keyMissing')}</Tag>
                         {keySet && <Button size="small" disabled={locked} onClick={() => { setClearKeys(prev => prev.includes(provider) ? prev.filter(v => v !== provider) : [...prev, provider]); setProbe(null); }}>
                             {tr(clearKeys.includes(provider) ? 'undoClear' : 'clearKey')}
                         </Button>}
                     </Space>
                     {provider === 'deepseek' && <Hint>{tr('deepseekHint')}</Hint>}
+                    {provider === 'keenable' && <Hint>{tr('keenableHint')}</Hint>}
                 </div>}
                 <label className="settings-field settings-field-wide">
                     <Text type="tertiary" size="small">{tr('proxy')}</Text>

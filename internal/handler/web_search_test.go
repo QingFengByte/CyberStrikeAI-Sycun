@@ -78,3 +78,45 @@ func TestWebSearchSettingsPersistenceAndSecrets(t *testing.T) {
 		t.Fatal("disable/clear not applied")
 	}
 }
+
+func TestWebSearchKeenableOptionalKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(path, []byte("custom_section: keep-me\n"), 0600)
+	server := mcp.NewServer(zap.NewNop())
+	h := NewConfigHandler(path, &config.Config{}, server, nil, nil, nil, nil, zap.NewNop())
+	r := gin.New()
+	r.GET("/search", h.GetWebSearch)
+	r.PUT("/search", h.UpdateWebSearch)
+	call := func(method, body string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/search", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	out := call("PUT", `{"enabled":true,"provider":"keenable","max_results":5,"timeout_seconds":30}`, 200)
+	if !strings.Contains(out, `"keenable_key_set":false`) || h.webSearch.Config().Provider != "keenable" {
+		t.Fatal(out)
+	}
+	out = call("PUT", `{"enabled":true,"provider":"keenable","keenable_api_key":"keenable-fixture","max_results":5,"timeout_seconds":30}`, 200)
+	if strings.Contains(out, "keenable-fixture") || strings.Contains(call("GET", "", 200), "keenable-fixture") || !strings.Contains(out, `"keenable_key_set":true`) {
+		t.Fatal("key exposed or not recorded")
+	}
+	call("PUT", `{"enabled":true,"provider":"keenable","keenable_api_key":"","max_results":5,"timeout_seconds":30}`, 200)
+	if h.webSearch.Config().KeenableAPIKey != "keenable-fixture" {
+		t.Fatal("blank key erased saved key")
+	}
+	raw, _ := os.ReadFile(path)
+	var saved config.Config
+	if yaml.Unmarshal(raw, &saved) != nil || saved.WebSearch.KeenableAPIKey != "keenable-fixture" || !strings.Contains(string(raw), "custom_section: keep-me") {
+		t.Fatal("persistence lost fields")
+	}
+	call("PUT", `{"enabled":true,"provider":"keenable","clear_keys":["keenable"],"max_results":5,"timeout_seconds":30}`, 200)
+	if h.webSearch.Config().KeenableAPIKey != "" {
+		t.Fatal("key not cleared")
+	}
+}

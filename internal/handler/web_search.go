@@ -24,6 +24,7 @@ type webSearchRequest struct {
 	BraveAPIKey    *string  `json:"brave_api_key"`
 	TavilyAPIKey   *string  `json:"tavily_api_key"`
 	DeepSeekAPIKey *string  `json:"deepseek_api_key"`
+	KeenableAPIKey *string  `json:"keenable_api_key"`
 	ClearKeys      []string `json:"clear_keys"`
 	Query          string   `json:"query"`
 }
@@ -37,7 +38,7 @@ func (r webSearchRequest) merge(old config.WebSearchConfig) (config.WebSearchCon
 	for _, entry := range []struct {
 		input *string
 		dest  *string
-	}{{r.BraveAPIKey, &c.BraveAPIKey}, {r.TavilyAPIKey, &c.TavilyAPIKey}, {r.DeepSeekAPIKey, &c.DeepSeekAPIKey}} {
+	}{{r.BraveAPIKey, &c.BraveAPIKey}, {r.TavilyAPIKey, &c.TavilyAPIKey}, {r.DeepSeekAPIKey, &c.DeepSeekAPIKey}, {r.KeenableAPIKey, &c.KeenableAPIKey}} {
 		if entry.input != nil && strings.TrimSpace(*entry.input) != "" {
 			*entry.dest = strings.TrimSpace(*entry.input)
 		}
@@ -53,6 +54,8 @@ func (r webSearchRequest) merge(old config.WebSearchConfig) (config.WebSearchCon
 			c.TavilyAPIKey = ""
 		case "deepseek":
 			c.DeepSeekAPIKey = ""
+		case "keenable":
+			c.KeenableAPIKey = ""
 		default:
 			return c, fmt.Errorf("未知的密钥来源")
 		}
@@ -67,7 +70,7 @@ func webSearchView(c config.WebSearchConfig) gin.H {
 		proxy = maskedSecret
 	}
 	return gin.H{"enabled": c.Enabled, "provider": c.Provider, "max_results": c.MaxResults, "timeout_seconds": c.TimeoutSeconds, "proxy_url": proxy,
-		"brave_key_set": c.BraveAPIKey != "", "tavily_key_set": c.TavilyAPIKey != "", "deepseek_key_set": c.DeepSeekAPIKey != ""}
+		"brave_key_set": c.BraveAPIKey != "", "tavily_key_set": c.TavilyAPIKey != "", "deepseek_key_set": c.DeepSeekAPIKey != "", "keenable_key_set": c.KeenableAPIKey != ""}
 }
 func (h *ConfigHandler) GetWebSearch(c *gin.Context) {
 	c.JSON(http.StatusOK, webSearchView(h.webSearch.Config()))

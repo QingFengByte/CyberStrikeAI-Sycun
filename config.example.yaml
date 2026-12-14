@@ -658,13 +658,14 @@ proxy:
 # 独立于 LLM 与流量捕获代理，默认关闭；密钥仅存放在部署环境的 config.yaml。
 web_search:
   enabled: false
-  provider: duckduckgo # duckduckgo | brave | tavily | deepseek
+  provider: duckduckgo # duckduckgo | brave | tavily | deepseek | keenable
   max_results: 5 # 1–10
   timeout_seconds: 30 # 5–120
   proxy_url: "" # 空=直连；http(s)://host:port 或 socks5(h)://host:port
   brave_api_key: ""
   tavily_api_key: ""
   deepseek_api_key: "" # DeepSeek 独立 Search API Key，不复用对话模型密钥
+  keenable_api_key: "" # 可选；留空时 provider=keenable 使用免 Key 公共端点（按 IP 限流）
 
 # 全局能力：系统设置 → 全局能力；所有 Agent 模式共用，默认关闭。
 operations:

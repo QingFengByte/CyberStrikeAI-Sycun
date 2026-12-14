@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **全局联网搜索新增可选来源 Keenable**：`web_search.provider` 新增可选 `keenable`（默认仍为 DuckDuckGo）；配置 `keenable_api_key` 时请求 `POST /v1/search`（`X-API-Key`），未配置密钥时可使用免 Key 公共端点 `POST /v1/search/public`（`X-Keenable-Title: CyberStrikeAI`），同步更新设置页、国际化文案、示例配置、文档与单元测试（Thanks @KGKallasmaa for #14）。
+
 ## 2026-12-11 · v1.8.5 全局安全治理、加密备份与证据闭环、联网研究、项目凭据库及 Pi 1.8.0 升级
 
 - **Pi SDK `1.8.0` 与 MCP Go SDK `v1.9.0` 升级及流式韧性修复**：升级 Pi SDK 至 `1.8.0`、MCP Go SDK 至 `v1.9.0`（支持每外部 MCP 服务器可选 `protocol` 协议版本开关，默认 `2025-11-25` 兼容旧版服务），补全 Pi 原生工具桥接（`createReadTool`/`Write`/`Edit`/`Ls`/`Find`/`Grep`/`Bash` 委托宿主权限与沙箱）、子代理 `appendUsage` 原生用量归集、流式文本缺失 finish reason 时的显式 `DONE` 兼容、关停时截断 JSONL 诊断与 `.builds` 构建缓存自动淘汰。

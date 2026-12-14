@@ -1,6 +1,6 @@
 import { test, expect, visit, UI_PERMISSIONS } from './fixtures.mjs';
 
-const defaults = { enabled: false, provider: 'duckduckgo', max_results: 5, timeout_seconds: 30, proxy_url: '', brave_key_set: false, tavily_key_set: false, deepseek_key_set: false };
+const defaults = { enabled: false, provider: 'duckduckgo', max_results: 5, timeout_seconds: 30, proxy_url: '', brave_key_set: false, tavily_key_set: false, deepseek_key_set: false, keenable_key_set: false };
 
 test.describe('global web search settings', () => {
     test.use({ appPermissions: [...UI_PERMISSIONS, 'config:write'] });
@@ -9,7 +9,7 @@ test.describe('global web search settings', () => {
         mockApi.respond('GET', '/api/config/web-search', () => ({ json: state }));
         mockApi.respond('PUT', '/api/config/web-search', ({ body }) => {
             state = { ...state, enabled: body.enabled, provider: body.provider, max_results: body.max_results, timeout_seconds: body.timeout_seconds, proxy_url: body.proxy_url ? '********' : '' };
-            for (const key of ['brave', 'tavily', 'deepseek']) {
+            for (const key of ['brave', 'tavily', 'deepseek', 'keenable']) {
                 if (body[`${key}_api_key`]) state[`${key}_key_set`] = true;
                 if (body.clear_keys.includes(key)) state[`${key}_key_set`] = false;
             }
@@ -42,6 +42,20 @@ test.describe('global web search settings', () => {
         await main.getByRole('button', { name: '保存搜索配置' }).click();
         await expect(main.getByText('尚未配置密钥', { exact: true })).toBeVisible();
         expect(mockApi.calls('PUT', '/api/config/web-search').at(-1).body).toMatchObject({ enabled: false, clear_keys: ['deepseek'] });
+    });
+
+    test('Keenable is opt-in, works without a key, and DuckDuckGo stays default', async ({ page, mockApi }) => {
+        mockApi.respond('GET', '/api/config/web-search', { json: defaults });
+        mockApi.respond('POST', '/api/config/web-search/test', { json: { success: true, latency_ms: 20, response: { results: [] } } });
+        const main = await visit(page, 'settings?section=web-search');
+        await expect(main.getByText('DuckDuckGo · 无需 Key', { exact: true })).toBeVisible();
+        await main.getByLabel('搜索来源', { exact: true }).click();
+        await page.getByText('Keenable · Key 可选', { exact: true }).click();
+        await expect(main.getByText('未配置密钥，使用免 Key 公共端点', { exact: true })).toBeVisible();
+        await main.getByRole('button', { name: '测试搜索', exact: true }).click();
+        await expect(main.getByText('搜索请求成功', { exact: false })).toBeVisible();
+        expect(mockApi.calls('POST', '/api/config/web-search/test').at(-1).body).toMatchObject({ provider: 'keenable' });
+        expect(mockApi.calls('POST', '/api/config/web-search/test').at(-1).body.keenable_api_key).toBeUndefined();
     });
 
     test('mobile dark layout, test failure and invalid limits', async ({ page, mockApi }) => {

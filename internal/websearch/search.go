@@ -65,12 +65,13 @@ func Normalize(c config.WebSearchConfig) config.WebSearchConfig {
 	c.BraveAPIKey = strings.TrimSpace(c.BraveAPIKey)
 	c.TavilyAPIKey = strings.TrimSpace(c.TavilyAPIKey)
 	c.DeepSeekAPIKey = strings.TrimSpace(c.DeepSeekAPIKey)
+	c.KeenableAPIKey = strings.TrimSpace(c.KeenableAPIKey)
 	return c
 }
 func Validate(c config.WebSearchConfig) error {
 	c = Normalize(c)
 	switch c.Provider {
-	case "duckduckgo", "brave", "tavily", "deepseek":
+	case "duckduckgo", "brave", "tavily", "deepseek", "keenable":
 	default:
 		return errors.New("不支持的搜索来源")
 	}
@@ -86,7 +87,8 @@ func Validate(c config.WebSearchConfig) error {
 			return errors.New("出口代理必须为有效的 HTTP、HTTPS 或 SOCKS5 地址")
 		}
 	}
-	if c.Enabled && c.Provider != "duckduckgo" && apiKey(c) == "" {
+	// DuckDuckGo and Keenable work without an API key (Keenable falls back to its keyless public endpoint).
+	if c.Enabled && c.Provider != "duckduckgo" && c.Provider != "keenable" && apiKey(c) == "" {
 		return fmt.Errorf("请配置 %s 搜索 API Key", c.Provider)
 	}
 	return nil
@@ -99,6 +101,8 @@ func apiKey(c config.WebSearchConfig) string {
 		return c.TavilyAPIKey
 	case "deepseek":
 		return c.DeepSeekAPIKey
+	case "keenable":
+		return c.KeenableAPIKey
 	}
 	return ""
 }
@@ -161,6 +165,12 @@ func search(ctx context.Context, cfg config.WebSearchConfig, query string, count
 		endpoint = "https://api.deepseek.com/v1/tools/search"
 		payload["count"] = count
 		payload["need_content"] = false
+	case "keenable":
+		endpoint = "https://api.keenable.ai/v1/search"
+		if apiKey(cfg) == "" {
+			endpoint = "https://api.keenable.ai/v1/search/public"
+		}
+		payload["max_results"] = count
 	}
 	var body io.Reader
 	if method == http.MethodPost {
@@ -178,6 +188,12 @@ func search(ctx context.Context, cfg config.WebSearchConfig, query string, count
 	}
 	if cfg.Provider == "brave" {
 		req.Header.Set("X-Subscription-Token", apiKey(cfg))
+	} else if cfg.Provider == "keenable" {
+		if key := apiKey(cfg); key != "" {
+			req.Header.Set("X-API-Key", key)
+		} else {
+			req.Header.Set("X-Keenable-Title", "CyberStrikeAI")
+		}
 	} else if cfg.Provider != "duckduckgo" {
 		req.Header.Set("Authorization", "Bearer "+apiKey(cfg))
 	}

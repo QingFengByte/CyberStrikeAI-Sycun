@@ -62,6 +62,60 @@ func TestProviderContracts(t *testing.T) {
 		})
 	}
 }
+func TestKeenableProvider(t *testing.T) {
+	for _, tt := range []struct {
+		name, key, endpoint string
+	}{
+		{"keyed", "keenable-secret", "https://api.keenable.ai/v1/search"},
+		{"keyless", "", "https://api.keenable.ai/v1/search/public"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Normalize(config.WebSearchConfig{
+				Enabled:        true,
+				Provider:       "keenable",
+				KeenableAPIKey: tt.key,
+				BraveAPIKey:    "brave-secret",
+				TavilyAPIKey:   "tavily-secret",
+			})
+			client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				var body map[string]interface{}
+				json.NewDecoder(r.Body).Decode(&body)
+				if r.Method != http.MethodPost || r.URL.String() != tt.endpoint || body["query"] != "安全 & docs" || body["max_results"] != float64(2) {
+					t.Fatalf("invalid Keenable request %s %s %v", r.Method, r.URL, body)
+				}
+				if _, found := body["count"]; found {
+					t.Fatal("Keenable expects max_results, not count")
+				}
+				if r.Header.Get("Authorization") != "" || r.Header.Get("X-Subscription-Token") != "" {
+					t.Fatal("foreign credential header sent to Keenable")
+				}
+				if tt.key != "" && (r.Header.Get("X-API-Key") != tt.key || r.Header.Get("X-Keenable-Title") != "") {
+					t.Fatal("keyed request must send X-API-Key only")
+				}
+				if tt.key == "" && (r.Header.Get("X-API-Key") != "" || r.Header.Get("X-Keenable-Title") != "CyberStrikeAI") {
+					t.Fatal("keyless request must send X-Keenable-Title and no key")
+				}
+				raw := `{"query":"q","results":[{"title":"Official docs","url":"https://example.com/doc","snippet":"Summary"}]}`
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw)), Header: make(http.Header)}, nil
+			})}
+			result, err := search(context.Background(), cfg, "安全 & docs", 2, client)
+			if err != nil || result.Provider != "keenable" || len(result.Results) != 1 || result.Results[0].Title != "Official docs" || result.Results[0].Snippet != "Summary" || result.Results[0].URL != "https://example.com/doc" {
+				t.Fatalf("%+v %v", result, err)
+			}
+		})
+	}
+	if err := Validate(config.WebSearchConfig{Enabled: true, Provider: "keenable"}); err != nil {
+		t.Fatalf("keyless Keenable rejected: %v", err)
+	}
+	for _, provider := range []string{"brave", "tavily", "deepseek"} {
+		if Validate(config.WebSearchConfig{Enabled: true, Provider: provider}) == nil {
+			t.Fatalf("%s accepted without key", provider)
+		}
+	}
+	if got := Normalize(config.WebSearchConfig{}).Provider; got != "duckduckgo" {
+		t.Fatalf("default provider changed to %q", got)
+	}
+}
 func TestFailuresAndSanitization(t *testing.T) {
 	cfg := Normalize(config.WebSearchConfig{Enabled: true, Provider: "deepseek", DeepSeekAPIKey: "never-expose-this"})
 	for _, tt := range []struct {
