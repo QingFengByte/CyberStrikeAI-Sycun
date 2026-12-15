@@ -34,11 +34,12 @@ func main() {
 	checkIsolation := flag.Bool("check-process-isolation", false, "Probe task containment and cleanup, then exit without starting services")
 	checkUpdate := flag.Bool("check-update", false, "Report whether this installation's own repository has anything newer, then exit")
 	applyUpdate := flag.Bool("update", false, "Fast-forward this installation to its own remote, rebuild the binary, and exit")
+	allowDowngrade := flag.Bool("allow-downgrade", false, "Confirm resetting from Beta development commits back to the latest stable release tag during --update")
 	updateRollback := flag.Bool("update-rollback", false, "Undo the last --update: back to the commit and binary kept before it")
 	restoreBackup := flag.String("restore-backup", "", "Restore a verified backup while the server is stopped, then exit")
 	flag.Parse()
 
-	if handled, code := updateCommandIfNeeded(strings.TrimSpace(*configPath), *checkUpdate, *applyUpdate, *updateRollback); handled {
+	if handled, code := updateCommandWithOptions(strings.TrimSpace(*configPath), *checkUpdate, *applyUpdate, *updateRollback, *allowDowngrade); handled {
 		os.Exit(code)
 	}
 

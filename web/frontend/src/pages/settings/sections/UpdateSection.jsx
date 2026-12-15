@@ -62,6 +62,7 @@ export default function UpdateSection() {
     const [rollbackError, setRollbackError] = useState(null);
     const [activation, setActivation] = useState(null);
     const [sourceDraft, setSourceDraft] = useState(null);
+    const [channelDraft, setChannelDraft] = useState(null);
     const [branchDraft, setBranchDraft] = useState(null);
     const [proxyDraft, setProxyDraft] = useState(null);
     const [branchSearch, setBranchSearch] = useState('');
@@ -86,12 +87,16 @@ export default function UpdateSection() {
     const containerMode = Boolean(consoleRes.data?.containerMode);
     const source = consoleRes.data?.source;
     const sourceRepo = source?.repo || '';
+    const sourceChannel = source?.channel || 'stable';
     const sourceBranch = source?.branch || '';
     const sourceProxy = source?.proxy || '';
     const sourceValue = sourceDraft ?? sourceRepo;
+    const channelValue = channelDraft ?? sourceChannel;
     const branchValue = branchDraft ?? sourceBranch;
     const proxyValue = proxyDraft ?? sourceProxy;
+    const isBetaChannel = channelValue === 'beta';
     const sourceChanged = sourceValue.trim() !== sourceRepo
+        || channelValue !== sourceChannel
         || branchValue.trim() !== sourceBranch
         || proxyValue.trim() !== sourceProxy;
     const busy = Boolean(action || running || restarting);
@@ -156,8 +161,12 @@ export default function UpdateSection() {
         };
     }, [watchedJob, previousBootID, targetCommit, reloadStatus, t]);
 
-    const startJob = async (kind, target) => {
-        const body = kind === 'rollback' ? { targetCommit: target, restart: autoRestart } : { restart: autoRestart };
+    const startJob = async (kind, target, allowDowngrade = false) => {
+        const body = kind === 'rollback'
+            ? { targetCommit: target, restart: autoRestart }
+            : allowDowngrade
+                ? { restart: autoRestart, allowDowngrade: true }
+                : { restart: autoRestart };
         try {
             const path = kind === 'rollback' ? '/system/update/rollback/job' : '/system/update/apply';
             const response = await api.post(path, body);
@@ -194,6 +203,32 @@ export default function UpdateSection() {
                 if (needsRestart) toastWarning(t('update.needsRestartToast'));
                 else if (status.ahead > 0) toastSuccess(t('updateUi.noNewerVersion'));
                 else toastSuccess(t('updateUi.currentVersion'));
+                return;
+            }
+
+            if (status.channelDowngrade) {
+                const tagLabel = status.targetTag || '—';
+                confirmAction({
+                    title: t('updateUi.confirmDowngradeTitle', { tag: tagLabel }, `回退至正式版 ${tagLabel}`),
+                    content: t(
+                        'updateUi.confirmDowngradeDesc',
+                        { tag: tagLabel, n: status.ahead || 0 },
+                        `当前代码包含领先正式版 ${tagLabel} 的 ${status.ahead || 0} 个开发提交。确认后将切换到正式版标签 ${tagLabel} 并重新编译（配置文件、数据、角色与技能等本地内容会自动保留）。`
+                    ),
+                    okText: t('updateUi.confirmDowngradeBtn', null, '确认回退并更新'),
+                    cancelText: t('common.cancel', null, '取消'),
+                    onOk: async () => {
+                        setAction('starting');
+                        try {
+                            await startJob('apply', undefined, true);
+                        } catch (error) {
+                            setActionError(new Error(t('update.applyFailed', { reason: errorMessage(error) })));
+                            reloadStatus({ silent: true });
+                        } finally {
+                            setAction('');
+                        }
+                    }
+                });
                 return;
             }
 
@@ -262,6 +297,7 @@ export default function UpdateSection() {
         try {
             const payload = await api.post('/system/update/source', {
                 repo: sourceValue.trim(),
+                channel: channelValue,
                 branch: branchValue.trim(),
                 proxy: proxyValue.trim()
             });
@@ -270,6 +306,7 @@ export default function UpdateSection() {
             }
             consoleRes.setData(previous => ({ ...previous, source: payload.source }));
             setSourceDraft(null);
+            setChannelDraft(null);
             setBranchDraft(null);
             setProxyDraft(null);
             setCheckResult(null);
@@ -290,16 +327,31 @@ export default function UpdateSection() {
     const snapshot = checkResult || consoleRes.data?.status || {};
     const binaryBuiltAt = consoleRes.data?.binaryBuiltAt;
 
+    const activeChannel = source?.channel || snapshot.channel || 'stable';
+
     const facts = [
         { label: t('update.root', null, '安装目录'), value: <Mono>{snapshot.root || '—'}</Mono> },
         { label: t('update.gitTree', null, 'Git 安装树'), value: yesNo(t, snapshot.installed) },
-        { label: t('update.branch', null, '当前分支'), value: snapshot.branch || '—' },
         {
-            label: t('updateUi.targetBranch', null, '目标分支'),
-            value: sourceBranch
-                ? <Space spacing={4}><Mono>{sourceBranch}</Mono>{snapshot.branch && sourceBranch !== snapshot.branch && <Tag size="small" color="amber">{t('updateUi.branchSwitchPending', null, '待切换')}</Tag>}</Space>
-                : <Text type="tertiary">{t('updateUi.followDefaultBranch', null, '跟随仓库默认分支')}</Text>
+            label: t('updateUi.channel', null, '更新通道'),
+            value: activeChannel === 'beta'
+                ? <Tag size="small" color="amber">{t('updateUi.channelBetaTag', null, 'Beta 版（开发提交）')}</Tag>
+                : <Tag size="small" color="green">{t('updateUi.channelStableTag', null, '正式版（稳定标签）')}</Tag>
         },
+        { label: t('update.branch', null, '当前分支'), value: snapshot.branch || '—' },
+        activeChannel === 'beta'
+            ? {
+                label: t('updateUi.targetBranch', null, '目标分支'),
+                value: sourceBranch
+                    ? <Space spacing={4}><Mono>{sourceBranch}</Mono>{snapshot.branch && sourceBranch !== snapshot.branch && <Tag size="small" color="amber">{t('updateUi.branchSwitchPending', null, '待切换')}</Tag>}</Space>
+                    : <Text type="tertiary">{t('updateUi.followDefaultBranch', null, '跟随仓库默认分支')}</Text>
+            }
+            : {
+                label: t('updateUi.targetRelease', null, '目标正式版'),
+                value: snapshot.targetTag
+                    ? <Mono>{snapshot.targetTag}</Mono>
+                    : <Text type="tertiary">{t('updateUi.followLatestStableTag', null, '跟随最新正式版标签（vX.Y.Z）')}</Text>
+            },
         { label: t('updateUi.repo', null, '更新源仓库'), value: <Mono>{source?.repo || source?.defaultRepo || snapshot.repo || '—'}</Mono> },
         {
             label: t('updateUi.proxy', null, '更新代理'),
@@ -398,51 +450,79 @@ export default function UpdateSection() {
                             />
                         </label>
                         <div className="settings-field" style={{ marginTop: 12 }}>
-                            <Text size="small" type="tertiary">{t('updateUi.targetBranchLabel', null, '目标分支（留空 = 跟随仓库默认分支）')}</Text>
-                            <Space style={{ width: '100%' }} wrap>
+                            <Text size="small" type="tertiary">{t('updateUi.channelLabel', null, '更新通道')}</Text>
+                            <div>
                                 <Select
-                                    value={branchValue || undefined}
+                                    value={channelValue}
                                     onChange={value => {
-                                        setBranchDraft(value || '');
-                                        setBranchSearch('');
+                                        setChannelDraft(value || 'stable');
                                         setSourceError(null);
                                     }}
-                                    onSearch={value => setBranchSearch(String(value || ''))}
-                                    onDropdownVisibleChange={visible => {
-                                        if (visible && remoteBranches.length === 0 && !loadingBranches) {
-                                            fetchBranches();
-                                        }
-                                    }}
-                                    placeholder={t('updateUi.targetBranchPlaceholder', null, '留空跟随默认分支，或选择/输入分支名')}
-                                    filter
-                                    showClear
-                                    loading={loadingBranches}
                                     disabled={!canManage || savingSource}
-                                    style={{ width: 340, maxWidth: '100%' }}
+                                    style={{ width: 420, maxWidth: '100%' }}
+                                    aria-label={t('updateUi.channelLabel', null, '更新通道')}
                                     optionList={[
-                                        ...new Set([
-                                            ...(remoteBranches || []),
-                                            ...(sourceBranch ? [sourceBranch] : []),
-                                            ...(branchValue && branchValue.trim() ? [branchValue.trim()] : []),
-                                            ...(branchSearch.trim() ? [branchSearch.trim()] : [])
-                                        ])
-                                    ].map(name => ({
-                                        value: name,
-                                        label: name === remoteDefaultBranch
-                                            ? `${name} (${t('updateUi.defaultBranchTag', null, '默认')})`
-                                            : name
-                                    }))}
+                                        {
+                                            value: 'stable',
+                                            label: t('updateUi.channelStableOption', null, '正式版 — 仅更新已打 vX.Y.Z 标签的稳定版本（默认）')
+                                        },
+                                        {
+                                            value: 'beta',
+                                            label: t('updateUi.channelBetaOption', null, 'Beta 版 — 随时跟随开发者最新分支提交')
+                                        }
+                                    ]}
                                 />
-                                <Button
-                                    icon={<IconRefresh aria-hidden="true" />}
-                                    loading={loadingBranches}
-                                    disabled={savingSource}
-                                    onClick={fetchBranches}
-                                >
-                                    {t('updateUi.fetchBranches', null, '获取远端分支')}
-                                </Button>
-                            </Space>
+                            </div>
                         </div>
+                        {isBetaChannel && (
+                            <div className="settings-field" style={{ marginTop: 12 }}>
+                                <Text size="small" type="tertiary">{t('updateUi.targetBranchLabel', null, '目标分支（留空 = 跟随仓库默认分支）')}</Text>
+                                <Space style={{ width: '100%' }} wrap>
+                                    <Select
+                                        value={branchValue || undefined}
+                                        onChange={value => {
+                                            setBranchDraft(value || '');
+                                            setBranchSearch('');
+                                            setSourceError(null);
+                                        }}
+                                        onSearch={value => setBranchSearch(String(value || ''))}
+                                        onDropdownVisibleChange={visible => {
+                                            if (visible && remoteBranches.length === 0 && !loadingBranches) {
+                                                fetchBranches();
+                                            }
+                                        }}
+                                        placeholder={t('updateUi.targetBranchPlaceholder', null, '留空跟随默认分支，或选择/输入分支名')}
+                                        filter
+                                        showClear
+                                        loading={loadingBranches}
+                                        disabled={!canManage || savingSource}
+                                        style={{ width: 340, maxWidth: '100%' }}
+                                        optionList={[
+                                            ...new Set([
+                                                ...(remoteBranches || []),
+                                                ...(sourceBranch ? [sourceBranch] : []),
+                                                ...(branchValue && branchValue.trim() ? [branchValue.trim()] : []),
+                                                ...(branchSearch.trim() ? [branchSearch.trim()] : [])
+                                            ])
+                                        ].map(name => ({
+                                            value: name,
+                                            label: name === remoteDefaultBranch
+                                                ? `${name} (${t('updateUi.defaultBranchTag', null, '默认')})`
+                                                : name
+                                        }))}
+                                    />
+                                    <Button
+                                        icon={<IconRefresh aria-hidden="true" />}
+                                        loading={loadingBranches}
+                                        disabled={savingSource}
+                                        onClick={fetchBranches}
+                                    >
+                                        {t('updateUi.fetchBranches', null, '获取远端分支')}
+                                    </Button>
+                                </Space>
+                                <Hint>{t('updateUi.betaChannelHint', null, 'Beta 通道会直接拉取所选分支上的最新开发提交；若后续切回正式版，确认后可回退至最新稳定标签。')}</Hint>
+                            </div>
+                        )}
                         <label className="settings-field" style={{ marginTop: 12 }}>
                             <Text size="small" type="tertiary">{t('updateUi.proxyLabel', null, '更新代理（留空 = 跟随系统环境）')}</Text>
                             <Input
@@ -496,8 +576,12 @@ export default function UpdateSection() {
                             <Space wrap spacing={8}>
                                 {checkResult.installed && (
                                     <Tag size="small" color={checkResult.updateAvailable || checkResult.buildPending || needsRestart ? 'amber' : 'green'}>
-                                        {checkResult.branchSwitch
+                                        {checkResult.channelDowngrade
+                                            ? t('updateUi.channelDowngradeTag', { tag: checkResult.targetTag || '—', n: checkResult.ahead || 0 }, `可回退至正式版 ${checkResult.targetTag || ''}（回退 ${checkResult.ahead || 0} 个提交）`)
+                                            : checkResult.branchSwitch
                                             ? t('updateUi.branchSwitchTag', { from: checkResult.branch, to: checkResult.targetBranch }, `切换分支：${checkResult.branch} → ${checkResult.targetBranch}`)
+                                            : checkResult.updateAvailable && checkResult.targetTag
+                                            ? t('updateUi.stableBehindTag', { tag: checkResult.targetTag, n: checkResult.behind }, `发现新正式版 ${checkResult.targetTag}（落后 ${checkResult.behind} 个提交）`)
                                             : checkResult.updateAvailable ? t('update.behindCount', { n: checkResult.behind })
                                             : checkResult.buildPending ? t('updateUi.buildPending')
                                             : needsRestart ? t('update.restartNeeded')
@@ -510,7 +594,7 @@ export default function UpdateSection() {
                                 {checkResult.diverged && <Tag size="small" color="red">{t('updateUi.diverged', null, '本机与远端提交历史已分叉')}</Tag>}
                                 <Text type="tertiary">
                                     {t('update.remoteHead', null, '远端 HEAD')}：<Mono>{shortCommit(checkResult.remoteCommit)}</Mono>
-                                    {checkResult.targetBranch ? `（${checkResult.targetBranch}）` : ''}
+                                    {(checkResult.targetTag || checkResult.targetBranch) ? `（${checkResult.targetTag || checkResult.targetBranch}）` : ''}
                                 </Text>
                             </Space>
                         )}

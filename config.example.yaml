@@ -641,7 +641,8 @@ project:
 # 把目录变成跟踪该仓库的 git 工作树，此后按正常安装一键更新。
 # update:
 #   repo: https://github.com/AIPentest/CyberStrikeAI.git  # 仓库地址（支持 https/ssh/git@host:owner/repo.git 或镜像源）；留空 = 官方仓库
-#   branch: ""                                            # 目标分支；留空 = 跟随仓库默认分支
+#   channel: stable                                       # 更新通道：stable=正式版（默认，仅更新 vX.Y.Z 稳定标签），beta=跟随分支最新开发提交
+#   branch: ""                                            # 目标分支（beta 通道生效）；留空 = 跟随仓库默认分支
 #   proxy: ""                                             # 可选更新代理（如 http://192.168.1.2:7890 或 socks5://...）；留空 = 跟随系统环境
 
 # HTTP 测试工具的受管出口；不影响 Kali 其他工具、外部 MCP 或大模型 API。

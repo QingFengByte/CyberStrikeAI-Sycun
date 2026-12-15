@@ -147,6 +147,7 @@ type Step struct {
 type Result struct {
 	FromCommit   string `json:"fromCommit"`
 	ToCommit     string `json:"toCommit"`
+	TargetTag    string `json:"targetTag,omitempty"`
 	Commits      int    `json:"commits"`
 	FilesTouched int    `json:"filesTouched"`
 	// KeptContent names the operator-owned files that were restored over the update.
@@ -234,6 +235,12 @@ func Apply(ctx context.Context, opts Options, onStep func(Step)) (*Result, error
 			Items:   items,
 		}
 	}
+	if snap.ChannelDowngrade && !opts.AllowDowngrade {
+		return nil, &Error{
+			Reason:  "downgrade_confirm_required",
+			Message: fmt.Sprintf("当前版本包含领先最新正式版 %s 的 %d 个开发提交；回退到正式版需要明确确认。", snap.TargetTag, snap.Ahead),
+		}
+	}
 	if snap.Diverged {
 		return nil, &Error{
 			Reason:  "diverged",
@@ -264,7 +271,11 @@ func Apply(ctx context.Context, opts Options, onStep func(Step)) (*Result, error
 		return res, nil
 	}
 
-	if snap.BranchSwitch {
+	if snap.ChannelDowngrade {
+		step("fetch", fmt.Sprintf("准备切换回正式版标签 %s（%s → %s，回退 %d 个开发提交）", snap.TargetTag, snap.Commit, snap.RemoteCommit, snap.Ahead))
+	} else if snap.Channel == ChannelStable && snap.TargetTag != "" {
+		step("fetch", fmt.Sprintf("%s（正式版 %s）有 %d 个新提交：%s → %s", snap.sourceLabel(), snap.TargetTag, snap.Behind, snap.Commit, snap.RemoteCommit))
+	} else if snap.BranchSwitch {
 		step("fetch", fmt.Sprintf("准备切换分支 %s → %s（%s → %s）", snap.Branch, snap.TargetBranch, snap.Commit, snap.RemoteCommit))
 	} else {
 		step("fetch", fmt.Sprintf("%s（分支 %s）有 %d 个新提交：%s → %s", snap.sourceLabel(), snap.TargetBranch, snap.Behind, snap.Commit, snap.RemoteCommit))
@@ -323,8 +334,16 @@ func Apply(ctx context.Context, opts Options, onStep func(Step)) (*Result, error
 
 	var moveOut string
 	var moveErr error
-	if snap.BranchSwitch {
+	if snap.ChannelDowngrade {
+		localBranch := snap.Branch
+		if localBranch == "" || localBranch == "HEAD" || !ValidName(localBranch) {
+			localBranch = "main"
+		}
+		moveOut, moveErr = gitCmd(ctx, root, "checkout", "-B", localBranch, ref)
+	} else if snap.BranchSwitch {
 		moveOut, moveErr = gitCmd(ctx, root, "checkout", "-B", snap.TargetBranch, ref)
+	} else if snap.Branch == "HEAD" {
+		moveOut, moveErr = gitCmd(ctx, root, "checkout", "--detach", ref)
 	} else {
 		moveOut, moveErr = gitCmd(ctx, root, "merge", "--ff-only", "--no-verify", ref)
 	}
@@ -348,7 +367,11 @@ func Apply(ctx context.Context, opts Options, onStep func(Step)) (*Result, error
 	files, _ := gitRaw(ctx, root, "diff", "--name-only", "-z", previousCommit+".."+updatedCommit)
 	res.FromCommit = snap.Commit
 	res.ToCommit = snap.RemoteCommit
+	res.TargetTag = snap.TargetTag
 	res.Commits = snap.Behind
+	if snap.ChannelDowngrade && res.Commits == 0 {
+		res.Commits = snap.Ahead
+	}
 	res.KeptContent = kept
 	res.BackupDir = backupDir
 	res.FilesTouched = len(nulList(files))
@@ -402,7 +425,13 @@ func Apply(ctx context.Context, opts Options, onStep func(Step)) (*Result, error
 		res.Duration = time.Since(start).Round(time.Millisecond).String()
 		return res, err
 	}
-	step("done", fmt.Sprintf("已更新 %d 个提交并换好二进制：%s → %s", res.Commits, res.FromCommit, res.ToCommit))
+	if snap.ChannelDowngrade {
+		step("done", fmt.Sprintf("已切换回正式版 %s 并换好二进制：%s → %s", snap.TargetTag, res.FromCommit, res.ToCommit))
+	} else if snap.TargetTag != "" {
+		step("done", fmt.Sprintf("已更新至正式版 %s（%d 个提交）并换好二进制：%s → %s", snap.TargetTag, res.Commits, res.FromCommit, res.ToCommit))
+	} else {
+		step("done", fmt.Sprintf("已更新 %d 个提交并换好二进制：%s → %s", res.Commits, res.FromCommit, res.ToCommit))
+	}
 	res.Duration = time.Since(start).Round(time.Millisecond).String()
 	return res, nil
 }

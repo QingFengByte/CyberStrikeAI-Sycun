@@ -18,6 +18,10 @@ import (
 // source is read from the same config.yaml field the page saves to, so the keyboard and
 // the button can never update from different repositories.
 func updateCommandIfNeeded(configPath string, check, apply, rollback bool) (bool, int) {
+	return updateCommandWithOptions(configPath, check, apply, rollback, false)
+}
+
+func updateCommandWithOptions(configPath string, check, apply, rollback, allowDowngrade bool) (bool, int) {
 	if !check && !apply && !rollback {
 		return false, 0
 	}
@@ -31,11 +35,14 @@ func updateCommandIfNeeded(configPath string, check, apply, rollback bool) (bool
 		fmt.Fprintf(os.Stderr, "读取更新源失败: %v\n", err)
 		return true, 1
 	}
+	channel := updateCfg.EffectiveChannel()
 	opts := update.Options{
-		Root:   root,
-		Repo:   updateCfg.Repo,
-		Branch: updateCfg.Branch,
-		Proxy:  updateCfg.Proxy,
+		Root:           root,
+		Repo:           updateCfg.Repo,
+		Channel:        channel,
+		Branch:         updateCfg.Branch,
+		Proxy:          updateCfg.Proxy,
+		AllowDowngrade: allowDowngrade,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
@@ -46,8 +53,13 @@ func updateCommandIfNeeded(configPath string, check, apply, rollback bool) (bool
 	}
 	fmt.Printf("安装目录：%s\n", root)
 	fmt.Printf("更新源：%s\n", source)
-	if updateCfg.Branch != "" {
-		fmt.Printf("目标分支：%s\n", updateCfg.Branch)
+	if channel == update.ChannelBeta {
+		fmt.Println("更新通道：Beta 版（跟随分支开发提交）")
+		if updateCfg.Branch != "" {
+			fmt.Printf("目标分支：%s\n", updateCfg.Branch)
+		}
+	} else {
+		fmt.Println("更新通道：正式版（跟随 vX.Y.Z 稳定标签）")
 	}
 	if updateCfg.Proxy != "" {
 		fmt.Printf("更新代理：%s\n", update.RedactProxyURL(updateCfg.Proxy))
@@ -94,16 +106,27 @@ func printSnapshot(s *update.Snapshot) {
 		fmt.Printf("这个目录不是 git 工作树（%s），无法自动更新\n", s.Root)
 		return
 	}
-	target := s.TargetBranch
-	if target == "" {
-		target = "?"
+	if s.Channel == update.ChannelStable {
+		tag := s.TargetTag
+		if tag == "" {
+			tag = "?"
+		}
+		fmt.Printf("本机分支 %s / 提交 %s (%s)，最新正式版标签 %s\n", s.Branch, s.Commit, s.Subject, tag)
+	} else {
+		target := s.TargetBranch
+		if target == "" {
+			target = "?"
+		}
+		fmt.Printf("本机分支 %s / 提交 %s (%s)，更新源目标分支 %s\n", s.Branch, s.Commit, s.Subject, target)
 	}
-	fmt.Printf("本机分支 %s / 提交 %s (%s)，更新源默认分支 %s\n", s.Branch, s.Commit, s.Subject, target)
 	if s.CheckError != "" {
 		fmt.Printf("检查失败：%s\n", s.CheckError)
 		return
 	}
 	fmt.Printf("更新源最新 %s (%s)，落后 %d 个提交，本地领先 %d 个提交\n", s.RemoteCommit, s.RemoteSubject, s.Behind, s.Ahead)
+	if s.ChannelDowngrade {
+		fmt.Printf("当前代码领先最新正式版 %s 共 %d 个开发提交；如需确认回退至正式版，请使用 -update -allow-downgrade\n", s.TargetTag, s.Ahead)
+	}
 	for _, c := range s.Incoming {
 		fmt.Printf("  ○ %s %s\n", c.Commit, c.Subject)
 	}

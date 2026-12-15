@@ -165,10 +165,11 @@ func (h *UpdateHandler) currentConfig() config.UpdateConfig {
 func (h *UpdateHandler) options() update.Options {
 	cfg := h.currentConfig()
 	return update.Options{
-		Root:   h.root,
-		Repo:   cfg.Repo,
-		Branch: cfg.Branch,
-		Proxy:  cfg.Proxy,
+		Root:    h.root,
+		Repo:    cfg.Repo,
+		Channel: cfg.EffectiveChannel(),
+		Branch:  cfg.Branch,
+		Proxy:   cfg.Proxy,
 	}
 }
 
@@ -192,16 +193,21 @@ func (h *UpdateHandler) resolveProxyInput(raw string) string {
 func (h *UpdateHandler) sourceView() gin.H {
 	cfg := h.currentConfig()
 	repo := strings.TrimSpace(cfg.Repo)
+	effectiveChannel := cfg.EffectiveChannel()
+	rawChannel := update.NormalizeChannel(cfg.Channel)
 	branch := strings.TrimSpace(cfg.Branch)
 	proxy := strings.TrimSpace(cfg.Proxy)
 	return gin.H{
-		"repo":             repo,
-		"branch":           branch,
-		"proxy":            update.RedactProxyURL(proxy),
-		"configured":       repo != "",
-		"branchConfigured": branch != "",
-		"proxyConfigured":  proxy != "",
-		"defaultRepo":      update.DefaultRepoURL,
+		"repo":              repo,
+		"channel":           effectiveChannel,
+		"branch":            branch,
+		"proxy":             update.RedactProxyURL(proxy),
+		"configured":        repo != "",
+		"channelConfigured": rawChannel != "",
+		"branchConfigured":  branch != "",
+		"proxyConfigured":   proxy != "",
+		"defaultRepo":       update.DefaultRepoURL,
+		"defaultChannel":    update.ChannelStable,
 	}
 }
 
@@ -255,8 +261,17 @@ func (h *UpdateHandler) Check(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	h.record(c, "update.check", resultOf(snap.CheckError), fmt.Sprintf("检查更新：%s（默认分支 %s）", snap.Repo, snap.TargetBranch), map[string]interface{}{
-		"commit": snap.Commit, "remote_commit": snap.RemoteCommit, "behind": snap.Behind, "error": snap.CheckError,
+	targetDesc := fmt.Sprintf("分支 %s", snap.TargetBranch)
+	if snap.Channel == update.ChannelStable {
+		if snap.TargetTag != "" {
+			targetDesc = fmt.Sprintf("正式版标签 %s", snap.TargetTag)
+		} else {
+			targetDesc = "正式版通道"
+		}
+	}
+	h.record(c, "update.check", resultOf(snap.CheckError), fmt.Sprintf("检查更新：%s（%s）", snap.Repo, targetDesc), map[string]interface{}{
+		"channel": snap.Channel, "target_tag": snap.TargetTag, "target_branch": snap.TargetBranch,
+		"commit": snap.Commit, "remote_commit": snap.RemoteCommit, "behind": snap.Behind, "ahead": snap.Ahead, "error": snap.CheckError,
 	})
 	c.JSON(http.StatusOK, gin.H{"status": snap})
 }
@@ -300,9 +315,10 @@ func (h *UpdateHandler) Branches(c *gin.Context) {
 // optional target branch, and optional update proxy this installation updates from.
 func (h *UpdateHandler) SaveSource(c *gin.Context) {
 	var body struct {
-		Repo   string  `json:"repo"`
-		Branch string  `json:"branch"`
-		Proxy  *string `json:"proxy"`
+		Repo    string  `json:"repo"`
+		Channel *string `json:"channel"`
+		Branch  string  `json:"branch"`
+		Proxy   *string `json:"proxy"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体不是合法 JSON"})
@@ -310,12 +326,21 @@ func (h *UpdateHandler) SaveSource(c *gin.Context) {
 	}
 	body.Repo = strings.TrimSpace(body.Repo)
 	body.Branch = strings.TrimSpace(body.Branch)
-	proxy := strings.TrimSpace(h.currentConfig().Proxy)
+	current := h.currentConfig()
+	channel := update.NormalizeChannel(current.Channel)
+	if body.Channel != nil {
+		channel = update.NormalizeChannel(*body.Channel)
+	}
+	proxy := strings.TrimSpace(current.Proxy)
 	if body.Proxy != nil {
 		proxy = h.resolveProxyInput(*body.Proxy)
 	}
 	if body.Repo != "" && !update.ValidRemoteURL(body.Repo) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "仓库地址不合法（只允许 https/http/ssh/git/file://、git@host:owner/repo.git 或本机绝对路径）"})
+		return
+	}
+	if channel != "" && !update.ValidChannel(channel) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "更新通道不合法（只允许 stable 或 beta）"})
 		return
 	}
 	if body.Branch != "" && !update.ValidName(body.Branch) {
@@ -340,8 +365,14 @@ func (h *UpdateHandler) SaveSource(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "更新进行中，不能切换更新源", "job": busy})
 		return
 	}
+	nextCfg := config.UpdateConfig{
+		Repo:    body.Repo,
+		Channel: channel,
+		Branch:  body.Branch,
+		Proxy:   proxy,
+	}
 	if h.saveUpdateCfg != nil {
-		err = h.saveUpdateCfg(config.UpdateConfig{Repo: body.Repo, Branch: body.Branch, Proxy: proxy})
+		err = h.saveUpdateCfg(nextCfg)
 	} else {
 		err = h.saveSource(body.Repo)
 	}
@@ -351,24 +382,31 @@ func (h *UpdateHandler) SaveSource(c *gin.Context) {
 		return
 	}
 	redactedProxy := update.RedactProxyURL(proxy)
+	effectiveChannel := nextCfg.EffectiveChannel()
 	message := "更新源已保存"
 	if body.Repo != "" {
 		message += "：" + body.Repo
 	} else {
 		message += "（官方仓库）"
 	}
-	if body.Branch != "" {
-		message += " / 分支 " + body.Branch
+	if effectiveChannel == update.ChannelBeta {
+		message += " / Beta 通道"
+		if body.Branch != "" {
+			message += "（分支 " + body.Branch + "）"
+		} else {
+			message += "（默认分支）"
+		}
 	} else {
-		message += " / 默认分支"
+		message += " / 正式版通道（稳定标签）"
 	}
 	if redactedProxy != "" {
 		message += " / 代理 " + redactedProxy
 	}
 	h.record(c, "update.source", "success", message, map[string]interface{}{
-		"repo":   body.Repo,
-		"branch": body.Branch,
-		"proxy":  redactedProxy,
+		"repo":    body.Repo,
+		"channel": effectiveChannel,
+		"branch":  body.Branch,
+		"proxy":   redactedProxy,
 	})
 	c.JSON(http.StatusOK, gin.H{"source": h.sourceView()})
 }
@@ -427,7 +465,8 @@ func (h *UpdateHandler) Apply(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Restart bool `json:"restart"`
+		Restart        bool `json:"restart"`
+		AllowDowngrade bool `json:"allowDowngrade"`
 	}
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&body); err != nil {
@@ -440,12 +479,18 @@ func (h *UpdateHandler) Apply(c *gin.Context) {
 		return
 	}
 
-	job, started := h.startJob("apply", body.Restart, update.Apply)
+	allowDowngrade := body.AllowDowngrade
+	job, started := h.startJob("apply", body.Restart, func(ctx context.Context, opts update.Options, onStep func(update.Step)) (*update.Result, error) {
+		opts.AllowDowngrade = allowDowngrade
+		return update.Apply(ctx, opts, onStep)
+	})
 	if !started {
 		c.JSON(http.StatusConflict, gin.H{"error": "已有一次更新在进行中", "job": job, "bootID": h.bootID})
 		return
 	}
-	h.record(c, "update.apply", "started", "开始一键更新源码并重编译", map[string]interface{}{"job": job.ID, "restart": body.Restart})
+	h.record(c, "update.apply", "started", "开始一键更新源码并重编译", map[string]interface{}{
+		"job": job.ID, "restart": body.Restart, "allow_downgrade": allowDowngrade,
+	})
 
 	c.JSON(http.StatusAccepted, gin.H{"job_id": job.ID, "state": job.State, "bootID": h.bootID})
 }
@@ -743,7 +788,7 @@ func statusForError(err error) int {
 		return http.StatusInternalServerError
 	}
 	switch ue.Reason {
-	case "local_source_edits", "diverged", "no_state", "moved_since_update", "no_binary", "already_a_repo", "update_busy", "content_path_conflict", "existing_git_metadata", update.ContainerModeReason:
+	case "local_source_edits", "diverged", "downgrade_confirm_required", "no_stable_tags", "no_state", "moved_since_update", "no_binary", "already_a_repo", "update_busy", "content_path_conflict", "existing_git_metadata", update.ContainerModeReason:
 		return http.StatusConflict
 	default:
 		return http.StatusBadRequest

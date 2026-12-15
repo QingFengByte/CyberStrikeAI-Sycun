@@ -125,10 +125,24 @@ type Options struct {
 	Root   string
 	Repo   string
 	Branch string
-	Proxy  string
+	// Channel selects "stable" (release tags vX.Y.Z) or "beta" (branch HEAD commits).
+	// Empty defaults to "beta" at the raw struct level for low-level callers; higher-level
+	// config loaders (config.UpdateConfig.EffectiveChannel) default unset configs to "stable".
+	Channel string
+	Proxy   string
+	// AllowDowngrade permits checking out an older stable release tag when the local tree
+	// is ahead on Beta development commits. Requires explicit operator confirmation.
+	AllowDowngrade bool
 	// BinaryName overrides the executable swapped after a successful update. Empty
 	// means "cyberstrike-ai" in Root; "none" means leave the binary alone.
 	BinaryName string
+}
+
+func (o Options) effectiveChannel() string {
+	if ch := NormalizeChannel(o.Channel); ch != "" {
+		return ch
+	}
+	return ChannelBeta
 }
 
 // repoURL is the effective update source. Trimmed here once so every caller sees the
@@ -185,6 +199,14 @@ type Snapshot struct {
 	// came from config.yaml or is the built-in official repository.
 	Repo           string `json:"repo"`
 	RepoConfigured bool   `json:"repoConfigured"`
+	// Channel is the active update channel ("stable" or "beta").
+	Channel           string `json:"channel,omitempty"`
+	ChannelConfigured bool   `json:"channelConfigured,omitempty"`
+	// TargetTag is the latest stable release tag (e.g. "v1.8.5") when Channel == "stable".
+	TargetTag string `json:"targetTag,omitempty"`
+	// ChannelDowngrade is true in "stable" channel when HEAD carries Beta commits not in
+	// TargetTag, indicating an update will reset back to TargetTag upon confirmation.
+	ChannelDowngrade bool `json:"channelDowngrade,omitempty"`
 	// TargetBranch is the configured target branch or the update source's default branch.
 	TargetBranch     string `json:"targetBranch,omitempty"`
 	BranchConfigured bool   `json:"branchConfigured,omitempty"`
@@ -342,24 +364,36 @@ func Status(ctx context.Context, opts Options) (*Snapshot, error) {
 		return nil, err
 	}
 	configuredBranch := strings.TrimSpace(opts.Branch)
+	configuredChannel := NormalizeChannel(opts.Channel)
 	configuredProxy := strings.TrimSpace(opts.Proxy)
+	effectiveChannel := opts.effectiveChannel()
+	targetBranch := configuredBranch
+	if effectiveChannel == ChannelStable {
+		targetBranch = ""
+	}
 	snap := &Snapshot{
-		Root:             root,
-		Repo:             opts.repoURL(),
-		RepoConfigured:   strings.TrimSpace(opts.Repo) != "",
-		TargetBranch:     configuredBranch,
-		BranchConfigured: configuredBranch != "",
-		Proxy:            RedactProxyURL(configuredProxy),
-		ProxyConfigured:  configuredProxy != "",
-		Incoming:         []Commit{},
-		LocalChanges:     []Change{},
-		BlockingChanges:  []Change{},
+		Root:              root,
+		Repo:              opts.repoURL(),
+		RepoConfigured:    strings.TrimSpace(opts.Repo) != "",
+		Channel:           effectiveChannel,
+		ChannelConfigured: configuredChannel != "",
+		TargetBranch:      targetBranch,
+		BranchConfigured:  configuredBranch != "",
+		Proxy:             RedactProxyURL(configuredProxy),
+		ProxyConfigured:   configuredProxy != "",
+		Incoming:          []Commit{},
+		LocalChanges:      []Change{},
+		BlockingChanges:   []Change{},
 	}
 	if !ValidRemoteURL(snap.Repo) {
 		snap.CheckError = "配置的更新源仓库地址不合法（只允许 https/http/ssh/git/file://、git@host:owner/repo.git 或本机绝对路径）"
 		return snap, nil
 	}
-	if configuredBranch != "" && !ValidName(configuredBranch) {
+	if configuredChannel != "" && !ValidChannel(configuredChannel) {
+		snap.CheckError = "配置的更新通道不合法（只允许 stable 或 beta）"
+		return snap, nil
+	}
+	if effectiveChannel == ChannelBeta && configuredBranch != "" && !ValidName(configuredBranch) {
 		snap.CheckError = "配置的目标分支名不合法"
 		return snap, nil
 	}
@@ -424,8 +458,14 @@ func Status(ctx context.Context, opts Options) (*Snapshot, error) {
 	return snap, nil
 }
 
-// sourceRef is the remote-tracking ref a status or an update compares against.
-func (s *Snapshot) sourceRef() string { return urlRefNamespace + "/" + s.TargetBranch }
+// sourceRef is the remote-tracking ref a status or an update compares against, peeled to
+// a commit object so annotated release tags behave identically to branch refs.
+func (s *Snapshot) sourceRef() string {
+	if s.Channel == ChannelStable && s.TargetTag != "" {
+		return "refs/remotes/" + urlRefNamespace + "/tags/" + s.TargetTag + "^{commit}"
+	}
+	return urlRefNamespace + "/" + s.TargetBranch
+}
 
 // sourceLabel is the human-facing name of where an update would come from.
 func (s *Snapshot) sourceLabel() string { return s.Repo }
@@ -490,28 +530,43 @@ func check(ctx context.Context, opts Options) (*Snapshot, error) {
 	root := snap.Root
 
 	proxy := strings.TrimSpace(opts.Proxy)
-	target := strings.TrimSpace(opts.Branch)
-	if target == "" {
-		var resolveErr error
-		target, resolveErr = resolveDefaultBranch(ctx, root, snap.Repo, proxy)
-		if resolveErr != nil {
-			snap.CheckError = resolveErr.Error()
+	if snap.Channel == ChannelStable {
+		tag, tagErr := resolveLatestStableTag(ctx, root, snap.Repo, proxy)
+		if tagErr != nil {
+			snap.CheckError = tagErr.Error()
 			return snap, nil
 		}
-	} else if !ValidName(target) {
-		snap.CheckError = "配置的目标分支名不合法"
-		return snap, nil
-	}
-	snap.TargetBranch = target
-	snap.BranchConfigured = strings.TrimSpace(opts.Branch) != ""
+		snap.TargetTag = tag
+		snap.TargetBranch = ""
+		if _, err := gitNetworkCmd(ctx, root, proxy, snap.Repo, "fetch", "--quiet", "--no-tags", "--prune", "--recurse-submodules=no",
+			snap.Repo, "+refs/tags/"+tag+":refs/remotes/"+urlRefNamespace+"/tags/"+tag); err != nil {
+			snap.CheckError = formatRemoteAccessError("无法拉取正式版标签 "+tag+" 自更新源仓库", snap.Repo, proxy, err)
+			return snap, nil
+		}
+	} else {
+		target := strings.TrimSpace(opts.Branch)
+		if target == "" {
+			var resolveErr error
+			target, resolveErr = resolveDefaultBranch(ctx, root, snap.Repo, proxy)
+			if resolveErr != nil {
+				snap.CheckError = resolveErr.Error()
+				return snap, nil
+			}
+		} else if !ValidName(target) {
+			snap.CheckError = "配置的目标分支名不合法"
+			return snap, nil
+		}
+		snap.TargetBranch = target
+		snap.BranchConfigured = strings.TrimSpace(opts.Branch) != ""
 
-	// --recurse-submodules=no and --prune keep the fetch to this repository's own
-	// history. A branch-scoped fetch means a source with many refs cannot turn the
-	// update check into a full clone.
-	if _, err := gitNetworkCmd(ctx, root, proxy, snap.Repo, "fetch", "--quiet", "--no-tags", "--prune", "--recurse-submodules=no",
-		snap.Repo, "+refs/heads/"+target+":refs/remotes/"+urlRefNamespace+"/"+target); err != nil {
-		snap.CheckError = formatRemoteAccessError("无法拉取更新源仓库", snap.Repo, proxy, err)
-		return snap, nil
+		// --recurse-submodules=no and --prune keep the fetch to this repository's own
+		// history. A branch-scoped fetch means a source with many refs cannot turn the
+		// update check into a full clone.
+		if _, err := gitNetworkCmd(ctx, root, proxy, snap.Repo, "fetch", "--quiet", "--no-tags", "--prune", "--recurse-submodules=no",
+			snap.Repo, "+refs/heads/"+target+":refs/remotes/"+urlRefNamespace+"/"+target); err != nil {
+			snap.CheckError = formatRemoteAccessError("无法拉取更新源仓库", snap.Repo, proxy, err)
+			return snap, nil
+		}
 	}
 
 	ref := snap.sourceRef()
@@ -534,13 +589,26 @@ func check(ctx context.Context, opts Options) (*Snapshot, error) {
 		return snap, nil
 	}
 	snap.Ahead, snap.Behind = ahead, behind
-	snap.BranchSwitch = snap.Branch != "" && snap.TargetBranch != "" && snap.Branch != snap.TargetBranch
-	if snap.BranchSwitch {
-		snap.Diverged = false
-		snap.UpdateAvailable = true
+	if snap.Channel == ChannelStable {
+		snap.BranchSwitch = false
+		if ahead > 0 {
+			snap.ChannelDowngrade = true
+			snap.Diverged = false
+			snap.UpdateAvailable = true
+		} else {
+			snap.ChannelDowngrade = false
+			snap.Diverged = false
+			snap.UpdateAvailable = behind > 0
+		}
 	} else {
-		snap.Diverged = ahead > 0 && behind > 0
-		snap.UpdateAvailable = snap.Behind > 0
+		snap.BranchSwitch = snap.Branch != "" && snap.TargetBranch != "" && snap.Branch != snap.TargetBranch
+		if snap.BranchSwitch {
+			snap.Diverged = false
+			snap.UpdateAvailable = true
+		} else {
+			snap.Diverged = ahead > 0 && behind > 0
+			snap.UpdateAvailable = snap.Behind > 0
+		}
 	}
 	snap.IncomingTotal = snap.Behind
 

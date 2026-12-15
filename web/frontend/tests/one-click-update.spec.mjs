@@ -118,6 +118,38 @@ test('Update handles a pending build at the same version and follows a concurren
     expect(mockApi.writes().map(entry => entry.path)).toEqual([checkPath, applyPath]);
 });
 
+test('Returning from Beta commits to Stable release tag requires confirmation before applying allowDowngrade', async ({ page, mockApi }) => {
+    const downgradeStatus = {
+        ...local,
+        channel: 'stable',
+        targetTag: 'v1.8.5',
+        remoteCommit: nextCommit,
+        updateAvailable: true,
+        channelDowngrade: true,
+        ahead: 4
+    };
+    mockApi.respond('GET', statusPath, { json: { status: local, canRestart: false } });
+    mockApi.respond('POST', checkPath, { json: { status: downgradeStatus } });
+    mockApi.respond('POST', applyPath, { status: 202, json: { job_id: running.id, state: running.state } });
+    mockApi.respond('GET', jobPath, { json: { job: running } });
+
+    const main = await openUpdate(page);
+    await main.getByRole('button', { name: '更新', exact: true }).click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('回退至正式版 v1.8.5', { exact: true })).toBeVisible();
+    expect(mockApi.calls('POST', applyPath)).toHaveLength(0);
+
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(main.getByText('可回退至正式版 v1.8.5（回退 4 个提交）', { exact: true })).toBeVisible();
+    expect(mockApi.calls('POST', applyPath)).toHaveLength(0);
+
+    await main.getByRole('button', { name: '更新', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '确认回退并更新', exact: true }).click();
+    await expect(main.getByText('进行中', { exact: true })).toBeVisible();
+    expect(mockApi.calls('POST', applyPath)[0].body).toEqual({ restart: false, allowDowngrade: true });
+});
+
 test('Rollback confirms the recorded version, then follows the job without fetching updates', async ({ page, mockApi }) => {
     const rollbackJob = { id: 'fixture-rollback', kind: 'rollback', state: 'running' };
     let completed = false;

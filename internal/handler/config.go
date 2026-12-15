@@ -2467,9 +2467,10 @@ func (h *ConfigHandler) SetUpdateConfig(cfg config.UpdateConfig) error {
 	defer h.mu.Unlock()
 	previous := h.config.Update
 	h.config.Update = config.UpdateConfig{
-		Repo:   strings.TrimSpace(cfg.Repo),
-		Branch: strings.TrimSpace(cfg.Branch),
-		Proxy:  strings.TrimSpace(cfg.Proxy),
+		Repo:    strings.TrimSpace(cfg.Repo),
+		Channel: strings.ToLower(strings.TrimSpace(cfg.Channel)),
+		Branch:  strings.TrimSpace(cfg.Branch),
+		Proxy:   strings.TrimSpace(cfg.Proxy),
 	}
 	if err := h.saveConfig(); err != nil {
 		h.config.Update = previous
@@ -2650,14 +2651,15 @@ func updateMCPConfig(doc *yaml.Node, cfg config.MCPConfig) {
 	setIntInMap(mcpNode, "port", cfg.Port)
 }
 
-// updateUpdateSourceConfig 写入一键更新的更新源（update 段的 repo、可选 branch 与 proxy 字段）。
-// 三项均留空时把整段删掉，运行时按官方仓库默认分支与系统环境处理。
+// updateUpdateSourceConfig 写入一键更新的更新源（update 段的 repo、channel、branch 与 proxy 字段）。
+// 全部为默认空值（或仅默认 stable 且无其它自定义项）时删掉整段，运行时按官方仓库正式版与系统环境处理。
 func updateUpdateSourceConfig(doc *yaml.Node, cfg config.UpdateConfig) {
 	root := doc.Content[0]
 	repo := strings.TrimSpace(cfg.Repo)
+	channel := strings.ToLower(strings.TrimSpace(cfg.Channel))
 	branch := strings.TrimSpace(cfg.Branch)
 	proxy := strings.TrimSpace(cfg.Proxy)
-	if repo == "" && branch == "" && proxy == "" {
+	if repo == "" && branch == "" && proxy == "" && (channel == "" || channel == "stable") {
 		removeKeyFromMap(root, "update")
 		return
 	}
@@ -2666,6 +2668,11 @@ func updateUpdateSourceConfig(doc *yaml.Node, cfg config.UpdateConfig) {
 		setStringInMap(node, "repo", repo)
 	} else {
 		removeKeyFromMap(node, "repo")
+	}
+	if channel != "" {
+		setStringInMap(node, "channel", channel)
+	} else {
+		removeKeyFromMap(node, "channel")
 	}
 	if branch != "" {
 		setStringInMap(node, "branch", branch)

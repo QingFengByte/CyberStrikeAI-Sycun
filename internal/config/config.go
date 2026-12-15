@@ -59,15 +59,28 @@ type Config struct {
 	Update       UpdateConfig          `yaml:"update,omitempty" json:"update,omitempty"`
 }
 
-// UpdateConfig 一键更新的更新源（可选）：仓库地址、目标分支与更新代理。
-// 仓库留空即官方仓库（internal/update.DefaultRepoURL）；分支留空即跟随该仓库的默认分支；代理留空即继承进程环境。
+// UpdateConfig 一键更新的更新源（可选）：仓库地址、更新通道、目标分支与更新代理。
+// 仓库留空即官方仓库（internal/update.DefaultRepoURL）；通道默认 stable（正式版稳定标签），设为 beta 可跟随分支最新开发提交。
 type UpdateConfig struct {
 	// Repo 更新源仓库地址（https/http/ssh/git/file://、git@host:owner/repo.git 或本机绝对路径）；留空 = 官方仓库。
 	Repo string `yaml:"repo,omitempty" json:"repo,omitempty"`
-	// Branch 目标分支名（如 main、feat/plugin-capability-platform）；留空 = 跟随仓库默认分支。
+	// Channel 更新通道：stable = 正式版（默认，仅跟随 vX.Y.Z 稳定标签）；beta = Beta 版（跟随目标分支最新开发提交）。
+	Channel string `yaml:"channel,omitempty" json:"channel,omitempty"`
+	// Branch 目标分支名（Beta 通道生效，如 main、feat/plugin-capability-platform）；留空 = 跟随仓库默认分支。
 	Branch string `yaml:"branch,omitempty" json:"branch,omitempty"`
 	// Proxy 更新与重编译子进程（git / go build / npm）使用的代理地址（http/https/socks5/socks5h://host:port）；留空 = 跟随系统环境。
 	Proxy string `yaml:"proxy,omitempty" json:"proxy,omitempty"`
+}
+
+// EffectiveChannel 返回生效的更新通道：显式配置优先；若旧配置中指定了 branch 但未写 channel 则按 beta 兼容，其余默认 stable（正式版）。
+func (u UpdateConfig) EffectiveChannel() string {
+	if ch := strings.ToLower(strings.TrimSpace(u.Channel)); ch != "" {
+		return ch
+	}
+	if strings.TrimSpace(u.Branch) != "" {
+		return "beta"
+	}
+	return "stable"
 }
 
 type EnsureLocalConfigResult struct {
@@ -1761,9 +1774,10 @@ func LoadUpdateConfig(path string) (UpdateConfig, error) {
 		return UpdateConfig{}, fmt.Errorf("解析配置文件失败: %w", err)
 	}
 	return UpdateConfig{
-		Repo:   strings.TrimSpace(thin.Update.Repo),
-		Branch: strings.TrimSpace(thin.Update.Branch),
-		Proxy:  strings.TrimSpace(thin.Update.Proxy),
+		Repo:    strings.TrimSpace(thin.Update.Repo),
+		Channel: strings.ToLower(strings.TrimSpace(thin.Update.Channel)),
+		Branch:  strings.TrimSpace(thin.Update.Branch),
+		Proxy:   strings.TrimSpace(thin.Update.Proxy),
 	}, nil
 }
 
