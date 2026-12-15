@@ -17,6 +17,7 @@ import (
 	"cyberstrike-ai/internal/update"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 // writeFakeBinary puts an executable-shaped file where update.StampBinary looks, so the
@@ -574,5 +575,82 @@ func TestUpdateContainerModeRefusesInPlaceMutations(t *testing.T) {
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), update.ContainerModeReason) {
 			t.Fatalf("POST /api/system/update/%s status = %d body = %s, want 409 container_mode", endpoint, w.Code, w.Body)
 		}
+	}
+}
+
+func TestUpdateSourcePersistsAndRedactsProxyAndAcceptsSCPSSH(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("version: \"v1.8.5\"\nserver:\n  port: 8080\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgHandler := &ConfigHandler{
+		configPath: cfgPath,
+		config:     &config.Config{},
+		logger:     zap.NewNop(),
+	}
+	router, h := newUpdateRouter(dir, nil)
+	h.WithUpdateConfig(cfgHandler.GetUpdateConfig, cfgHandler.SetUpdateConfig)
+	router.GET("/api/system/update/branches", h.Branches)
+
+	// Reject malformed proxy URLs.
+	bad := doUpdate(router, http.MethodPost, "/api/system/update/source", `{"repo":"","branch":"","proxy":"file:///etc/passwd"}`)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid proxy, got %d %s", bad.Code, bad.Body)
+	}
+	badBranchPreview := doUpdate(router, http.MethodGet, "/api/system/update/branches?proxy=ftp://127.0.0.1:21", "")
+	if badBranchPreview.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid preview proxy, got %d %s", badBranchPreview.Code, badBranchPreview.Body)
+	}
+
+	// Save SCP-style SSH repository + branch + authenticated proxy.
+	w := doUpdate(router, http.MethodPost, "/api/system/update/source",
+		`{"repo":"git@github.com:Sycun/CyberStrikeAI.git","branch":"main","proxy":"http://alice:s3cr3t@192.168.1.2:7890"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("SaveSource status = %d body = %s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), "s3cr3t") || !strings.Contains(w.Body.String(), `"http://********@192.168.1.2:7890"`) {
+		t.Fatalf("SaveSource response must redact proxy credentials: %s", w.Body)
+	}
+
+	statusResp := doUpdate(router, http.MethodGet, "/api/system/update", "")
+	if statusResp.Code != http.StatusOK || strings.Contains(statusResp.Body.String(), "s3cr3t") ||
+		!strings.Contains(statusResp.Body.String(), `"http://********@192.168.1.2:7890"`) {
+		t.Fatalf("GET /api/system/update must expose redacted proxy only: %s", statusResp.Body)
+	}
+
+	loaded, err := config.LoadUpdateConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Repo != "git@github.com:Sycun/CyberStrikeAI.git" || loaded.Branch != "main" || loaded.Proxy != "http://alice:s3cr3t@192.168.1.2:7890" {
+		t.Fatalf("persisted config = %+v, want raw proxy stored on disk", loaded)
+	}
+
+	// Echoing the redacted proxy back when editing branch must preserve stored credentials.
+	w2 := doUpdate(router, http.MethodPost, "/api/system/update/source",
+		`{"repo":"git@github.com:Sycun/CyberStrikeAI.git","branch":"release","proxy":"http://********@192.168.1.2:7890"}`)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("SaveSource with echoed masked proxy failed: %d %s", w2.Code, w2.Body)
+	}
+	loaded, err = config.LoadUpdateConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Branch != "release" || loaded.Proxy != "http://alice:s3cr3t@192.168.1.2:7890" {
+		t.Fatalf("masked proxy round-trip lost credentials: %+v", loaded)
+	}
+
+	// Clearing all three fields removes the update section cleanly.
+	w3 := doUpdate(router, http.MethodPost, "/api/system/update/source", `{"repo":"","branch":"","proxy":""}`)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("clearing update source failed: %d %s", w3.Code, w3.Body)
+	}
+	rawYAML, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawYAML), "update:") || strings.Contains(string(rawYAML), "s3cr3t") {
+		t.Fatalf("clearing all fields should remove update section from YAML:\n%s", rawYAML)
 	}
 }

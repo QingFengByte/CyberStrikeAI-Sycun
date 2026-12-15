@@ -92,7 +92,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		return nil, err
 	}
 	prepareCtx, cancelPrepare := context.WithTimeout(context.Background(), 5*time.Minute)
-	prepareErr := agentruntime.EnsurePiRuntime(prepareCtx, cfg.AgentRuntime.NodePath, cfg.AgentRuntime.WorkerPath)
+	prepareErr := agentruntime.EnsurePiRuntimeWithProxy(prepareCtx, cfg.AgentRuntime.NodePath, cfg.AgentRuntime.WorkerPath, cfg.Update.Proxy)
 	cancelPrepare()
 	if prepareErr != nil {
 		return nil, prepareErr

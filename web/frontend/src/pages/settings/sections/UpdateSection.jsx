@@ -63,6 +63,7 @@ export default function UpdateSection() {
     const [activation, setActivation] = useState(null);
     const [sourceDraft, setSourceDraft] = useState(null);
     const [branchDraft, setBranchDraft] = useState(null);
+    const [proxyDraft, setProxyDraft] = useState(null);
     const [branchSearch, setBranchSearch] = useState('');
     const [remoteBranches, setRemoteBranches] = useState([]);
     const [remoteDefaultBranch, setRemoteDefaultBranch] = useState('');
@@ -86,9 +87,13 @@ export default function UpdateSection() {
     const source = consoleRes.data?.source;
     const sourceRepo = source?.repo || '';
     const sourceBranch = source?.branch || '';
+    const sourceProxy = source?.proxy || '';
     const sourceValue = sourceDraft ?? sourceRepo;
     const branchValue = branchDraft ?? sourceBranch;
-    const sourceChanged = sourceValue.trim() !== sourceRepo || branchValue.trim() !== sourceBranch;
+    const proxyValue = proxyDraft ?? sourceProxy;
+    const sourceChanged = sourceValue.trim() !== sourceRepo
+        || branchValue.trim() !== sourceBranch
+        || proxyValue.trim() !== sourceProxy;
     const busy = Boolean(action || running || restarting);
     const sourceBusy = savingSource || busy || consoleRes.loading;
     const localStatus = consoleRes.data?.status;
@@ -232,8 +237,12 @@ export default function UpdateSection() {
         setLoadingBranches(true);
         setSourceError(null);
         try {
-            const repoQuery = sourceValue.trim();
-            const payload = await api.get('/system/update/branches', repoQuery ? { repo: repoQuery } : undefined);
+            const repoTrimmed = sourceValue.trim();
+            const proxyTrimmed = proxyValue.trim();
+            const query = {};
+            if (repoTrimmed !== sourceRepo || repoTrimmed) query.repo = repoTrimmed;
+            if (proxyTrimmed !== sourceProxy || proxyTrimmed) query.proxy = proxyTrimmed;
+            const payload = await api.get('/system/update/branches', Object.keys(query).length > 0 ? query : undefined);
             const list = Array.isArray(payload?.branches) ? payload.branches : [];
             setRemoteBranches(list);
             setRemoteDefaultBranch(payload?.defaultBranch || '');
@@ -253,7 +262,8 @@ export default function UpdateSection() {
         try {
             const payload = await api.post('/system/update/source', {
                 repo: sourceValue.trim(),
-                branch: branchValue.trim()
+                branch: branchValue.trim(),
+                proxy: proxyValue.trim()
             });
             if (!payload?.source || typeof payload.source.repo !== 'string') {
                 throw new Error(t('updateUi.sourceResponseMissing', null, '服务端未返回更新源，刷新后可核对配置。'));
@@ -261,6 +271,7 @@ export default function UpdateSection() {
             consoleRes.setData(previous => ({ ...previous, source: payload.source }));
             setSourceDraft(null);
             setBranchDraft(null);
+            setProxyDraft(null);
             setCheckResult(null);
             setActionError(null);
             toastSuccess(t('update.sourceSaveOk', null, '更新源已保存'));
@@ -290,6 +301,12 @@ export default function UpdateSection() {
                 : <Text type="tertiary">{t('updateUi.followDefaultBranch', null, '跟随仓库默认分支')}</Text>
         },
         { label: t('updateUi.repo', null, '更新源仓库'), value: <Mono>{source?.repo || source?.defaultRepo || snapshot.repo || '—'}</Mono> },
+        {
+            label: t('updateUi.proxy', null, '更新代理'),
+            value: (source?.proxy || snapshot.proxy)
+                ? <Mono>{source?.proxy || snapshot.proxy}</Mono>
+                : <Text type="tertiary">{t('updateUi.followSystemEnv', null, '跟随系统环境')}</Text>
+        },
         { label: t('update.commit', null, '当前提交'), value: <Mono>{shortCommit(snapshot.commit)}</Mono> },
         !containerMode && { label: t('update.previousVersion'), value: rollbackTarget ? <Mono>{rollbackLabel}</Mono> : t('update.rollbackMissing') },
         { label: t('update.subject', null, '提交说明'), value: truncate(snapshot.subject || '—', 80) },
@@ -417,7 +434,7 @@ export default function UpdateSection() {
                                     }))}
                                 />
                                 <Button
-                                    icon={<IconRefresh />}
+                                    icon={<IconRefresh aria-hidden="true" />}
                                     loading={loadingBranches}
                                     disabled={savingSource}
                                     onClick={fetchBranches}
@@ -426,10 +443,25 @@ export default function UpdateSection() {
                                 </Button>
                             </Space>
                         </div>
+                        <label className="settings-field" style={{ marginTop: 12 }}>
+                            <Text size="small" type="tertiary">{t('updateUi.proxyLabel', null, '更新代理（留空 = 跟随系统环境）')}</Text>
+                            <Input
+                                value={proxyValue}
+                                onChange={value => {
+                                    setProxyDraft(value);
+                                    setRemoteBranches([]);
+                                    setSourceError(null);
+                                }}
+                                placeholder={t('updateUi.proxyPlaceholder', null, '例如 http://192.168.1.2:7890 或 socks5://127.0.0.1:1080（虚拟机/WSL 请填宿主机局域网 IP）')}
+                                showClear={canManage}
+                                readOnly={!canManage}
+                                disabled={savingSource}
+                            />
+                        </label>
                         {canManage ? (
                             <>
-                                <Hint>{t('update.sourceRepoHint', null, '留空即使用官方仓库；分支留空即跟随默认分支。')}</Hint>
-                                <Hint>{t('updateUi.sourceSaveBranchHint', null, '保存会修改配置文件中的 update.repo 与 update.branch，下次点击「更新」时自动拉取并切换至该分支。')}</Hint>
+                                <Hint>{t('update.sourceRepoHint', null, '留空即使用官方仓库（支持 HTTPS、镜像加速地址或 git@host:owner/repo.git）；分支留空即跟随默认分支。')}</Hint>
+                                <Hint>{t('updateUi.sourceSaveBranchHint', null, '保存会修改配置文件中的 update.repo、update.branch 与 update.proxy，下次点击「更新」时自动生效（Git 拉取与编译均走该代理）。')}</Hint>
                                 <div>
                                     <Button htmlType="submit" theme="solid" loading={savingSource}
                                         disabled={!sourceChanged || sourceBusy}>

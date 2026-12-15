@@ -602,7 +602,7 @@ func buildAndSwap(ctx context.Context, root string, opts Options, res *Result, s
 	defer os.RemoveAll(staging)
 
 	newBin := filepath.Join(staging, opts.binaryName())
-	if err := build(ctx, root, newBin); err != nil {
+	if err := build(ctx, root, newBin, opts.Proxy); err != nil {
 		return &Error{Reason: "build_failed", Message: "编译失败，二进制保持原版本：\n" + err.Error()}
 	}
 	if err := verifyBuildSource(ctx, root, commit); err != nil {

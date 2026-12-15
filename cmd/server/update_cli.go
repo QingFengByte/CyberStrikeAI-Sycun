@@ -26,21 +26,32 @@ func updateCommandIfNeeded(configPath string, check, apply, rollback bool) (bool
 		return true, 1
 	}
 	root := filepath.Dir(configPath)
-	repo, err := config.LoadUpdateRepo(configPath)
+	updateCfg, err := config.LoadUpdateConfig(configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "读取更新源失败: %v\n", err)
 		return true, 1
 	}
-	opts := update.Options{Root: root, Repo: repo}
+	opts := update.Options{
+		Root:   root,
+		Repo:   updateCfg.Repo,
+		Branch: updateCfg.Branch,
+		Proxy:  updateCfg.Proxy,
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
 
-	source := strings.TrimSpace(repo)
+	source := strings.TrimSpace(updateCfg.Repo)
 	if source == "" {
 		source = update.DefaultRepoURL + "（官方仓库默认）"
 	}
 	fmt.Printf("安装目录：%s\n", root)
 	fmt.Printf("更新源：%s\n", source)
+	if updateCfg.Branch != "" {
+		fmt.Printf("目标分支：%s\n", updateCfg.Branch)
+	}
+	if updateCfg.Proxy != "" {
+		fmt.Printf("更新代理：%s\n", update.RedactProxyURL(updateCfg.Proxy))
+	}
 	switch {
 	case check:
 		snap, err := update.Check(ctx, opts)

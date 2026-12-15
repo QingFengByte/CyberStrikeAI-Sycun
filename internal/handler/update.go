@@ -168,20 +168,39 @@ func (h *UpdateHandler) options() update.Options {
 		Root:   h.root,
 		Repo:   cfg.Repo,
 		Branch: cfg.Branch,
+		Proxy:  cfg.Proxy,
 	}
 }
 
+// resolveProxyInput maps a submitted proxy value back to the stored proxy when the client
+// echoed the masked credential form unchanged.
+func (h *UpdateHandler) resolveProxyInput(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	current := strings.TrimSpace(h.currentConfig().Proxy)
+	if current != "" && (raw == update.MaskedProxyUserInfo || raw == update.RedactProxyURL(current)) {
+		return current
+	}
+	return raw
+}
+
 // sourceView is the configured source as the page edits it: the address (empty = the
-// official repository), optional branch (empty = repository default branch), plus the default.
+// official repository), optional branch (empty = repository default branch), optional
+// redacted proxy (empty = process environment), plus the default.
 func (h *UpdateHandler) sourceView() gin.H {
 	cfg := h.currentConfig()
 	repo := strings.TrimSpace(cfg.Repo)
 	branch := strings.TrimSpace(cfg.Branch)
+	proxy := strings.TrimSpace(cfg.Proxy)
 	return gin.H{
 		"repo":             repo,
 		"branch":           branch,
+		"proxy":            update.RedactProxyURL(proxy),
 		"configured":       repo != "",
 		"branchConfigured": branch != "",
+		"proxyConfigured":  proxy != "",
 		"defaultRepo":      update.DefaultRepoURL,
 	}
 }
@@ -243,15 +262,24 @@ func (h *UpdateHandler) Check(c *gin.Context) {
 }
 
 // Branches answers GET /api/system/update/branches: lists remote branches of the
-// configured (or previewed via ?repo=...) update source repository via git ls-remote.
+// configured (or previewed via ?repo=...&proxy=...) update source repository via git ls-remote.
 func (h *UpdateHandler) Branches(c *gin.Context) {
 	opts := h.options()
-	if repoParam := strings.TrimSpace(c.Query("repo")); repoParam != "" {
-		if !update.ValidRemoteURL(repoParam) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "仓库地址不合法（只允许 https/http/ssh/git/file:// 或本机绝对路径）"})
+	if repoParam, hasRepo := c.GetQuery("repo"); hasRepo {
+		repoParam = strings.TrimSpace(repoParam)
+		if repoParam != "" && !update.ValidRemoteURL(repoParam) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "仓库地址不合法（只允许 https/http/ssh/git/file://、git@host:owner/repo.git 或本机绝对路径）"})
 			return
 		}
 		opts.Repo = repoParam
+	}
+	if proxyParam, hasProxy := c.GetQuery("proxy"); hasProxy {
+		resolved := h.resolveProxyInput(proxyParam)
+		if resolved != "" && !update.ValidProxyURL(resolved) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "更新代理地址不合法（只允许 http/https/socks5/socks5h://host:port）"})
+			return
+		}
+		opts.Proxy = resolved
 	}
 	defaultBranch, branches, err := update.ListBranches(c.Request.Context(), opts)
 	if err != nil {
@@ -268,12 +296,13 @@ func (h *UpdateHandler) Branches(c *gin.Context) {
 	})
 }
 
-// SaveSource answers POST /api/system/update/source: the operator picks which repository
-// and optional target branch this installation updates from.
+// SaveSource answers POST /api/system/update/source: the operator picks which repository,
+// optional target branch, and optional update proxy this installation updates from.
 func (h *UpdateHandler) SaveSource(c *gin.Context) {
 	var body struct {
-		Repo   string `json:"repo"`
-		Branch string `json:"branch"`
+		Repo   string  `json:"repo"`
+		Branch string  `json:"branch"`
+		Proxy  *string `json:"proxy"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体不是合法 JSON"})
@@ -281,12 +310,20 @@ func (h *UpdateHandler) SaveSource(c *gin.Context) {
 	}
 	body.Repo = strings.TrimSpace(body.Repo)
 	body.Branch = strings.TrimSpace(body.Branch)
+	proxy := strings.TrimSpace(h.currentConfig().Proxy)
+	if body.Proxy != nil {
+		proxy = h.resolveProxyInput(*body.Proxy)
+	}
 	if body.Repo != "" && !update.ValidRemoteURL(body.Repo) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "仓库地址不合法（只允许 https/http/ssh/git/file:// 或本机绝对路径）"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "仓库地址不合法（只允许 https/http/ssh/git/file://、git@host:owner/repo.git 或本机绝对路径）"})
 		return
 	}
 	if body.Branch != "" && !update.ValidName(body.Branch) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "目标分支名不合法"})
+		return
+	}
+	if proxy != "" && !update.ValidProxyURL(proxy) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "更新代理地址不合法（只允许 http/https/socks5/socks5h://host:port）"})
 		return
 	}
 	if h.saveUpdateCfg == nil && h.saveSource == nil {
@@ -304,7 +341,7 @@ func (h *UpdateHandler) SaveSource(c *gin.Context) {
 		return
 	}
 	if h.saveUpdateCfg != nil {
-		err = h.saveUpdateCfg(config.UpdateConfig{Repo: body.Repo, Branch: body.Branch})
+		err = h.saveUpdateCfg(config.UpdateConfig{Repo: body.Repo, Branch: body.Branch, Proxy: proxy})
 	} else {
 		err = h.saveSource(body.Repo)
 	}
@@ -313,6 +350,7 @@ func (h *UpdateHandler) SaveSource(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存失败：" + err.Error()})
 		return
 	}
+	redactedProxy := update.RedactProxyURL(proxy)
 	message := "更新源已保存"
 	if body.Repo != "" {
 		message += "：" + body.Repo
@@ -324,7 +362,14 @@ func (h *UpdateHandler) SaveSource(c *gin.Context) {
 	} else {
 		message += " / 默认分支"
 	}
-	h.record(c, "update.source", "success", message, map[string]interface{}{"repo": body.Repo, "branch": body.Branch})
+	if redactedProxy != "" {
+		message += " / 代理 " + redactedProxy
+	}
+	h.record(c, "update.source", "success", message, map[string]interface{}{
+		"repo":   body.Repo,
+		"branch": body.Branch,
+		"proxy":  redactedProxy,
+	})
 	c.JSON(http.StatusOK, gin.H{"source": h.sourceView()})
 }
 

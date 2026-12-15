@@ -2454,10 +2454,14 @@ func (h *ConfigHandler) ApplyConfig(c *gin.Context) {
 // SetUpdateSource 记录一键更新的更新源（单个仓库地址；空 = 回到官方仓库）。
 // 走与其他设置相同的写入路径：备份旧文件、按 YAML 文档只改 update 段、原子落盘。
 func (h *ConfigHandler) SetUpdateSource(repo string) error {
-	return h.SetUpdateConfig(config.UpdateConfig{Repo: repo})
+	h.mu.RLock()
+	cur := h.config.Update
+	h.mu.RUnlock()
+	cur.Repo = repo
+	return h.SetUpdateConfig(cur)
 }
 
-// SetUpdateConfig 记录一键更新的仓库地址和目标分支（留空分别回到官方仓库/默认分支）。
+// SetUpdateConfig 记录一键更新的仓库地址、目标分支与可选更新代理（留空分别回到官方仓库/默认分支/系统环境）。
 func (h *ConfigHandler) SetUpdateConfig(cfg config.UpdateConfig) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -2465,6 +2469,7 @@ func (h *ConfigHandler) SetUpdateConfig(cfg config.UpdateConfig) error {
 	h.config.Update = config.UpdateConfig{
 		Repo:   strings.TrimSpace(cfg.Repo),
 		Branch: strings.TrimSpace(cfg.Branch),
+		Proxy:  strings.TrimSpace(cfg.Proxy),
 	}
 	if err := h.saveConfig(); err != nil {
 		h.config.Update = previous
@@ -2645,13 +2650,14 @@ func updateMCPConfig(doc *yaml.Node, cfg config.MCPConfig) {
 	setIntInMap(mcpNode, "port", cfg.Port)
 }
 
-// updateUpdateSourceConfig 写入一键更新的更新源（update 段的 repo 与可选 branch 字段）。
-// 两项均留空时把整段删掉，运行时按官方仓库默认分支处理。
+// updateUpdateSourceConfig 写入一键更新的更新源（update 段的 repo、可选 branch 与 proxy 字段）。
+// 三项均留空时把整段删掉，运行时按官方仓库默认分支与系统环境处理。
 func updateUpdateSourceConfig(doc *yaml.Node, cfg config.UpdateConfig) {
 	root := doc.Content[0]
 	repo := strings.TrimSpace(cfg.Repo)
 	branch := strings.TrimSpace(cfg.Branch)
-	if repo == "" && branch == "" {
+	proxy := strings.TrimSpace(cfg.Proxy)
+	if repo == "" && branch == "" && proxy == "" {
 		removeKeyFromMap(root, "update")
 		return
 	}
@@ -2665,6 +2671,11 @@ func updateUpdateSourceConfig(doc *yaml.Node, cfg config.UpdateConfig) {
 		setStringInMap(node, "branch", branch)
 	} else {
 		removeKeyFromMap(node, "branch")
+	}
+	if proxy != "" {
+		setStringInMap(node, "proxy", proxy)
+	} else {
+		removeKeyFromMap(node, "proxy")
 	}
 }
 

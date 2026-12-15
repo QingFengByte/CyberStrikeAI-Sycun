@@ -640,7 +640,9 @@ project:
 # 非 git 目录（解压/打包安装）不需要配置，也能在控制台「一键更新」页执行「接入更新源」，
 # 把目录变成跟踪该仓库的 git 工作树，此后按正常安装一键更新。
 # update:
-#   repo: https://github.com/AIPentest/CyberStrikeAI.git  # 一个仓库地址；留空/不写 = 官方仓库
+#   repo: https://github.com/AIPentest/CyberStrikeAI.git  # 仓库地址（支持 https/ssh/git@host:owner/repo.git 或镜像源）；留空 = 官方仓库
+#   branch: ""                                            # 目标分支；留空 = 跟随仓库默认分支
+#   proxy: ""                                             # 可选更新代理（如 http://192.168.1.2:7890 或 socks5://...）；留空 = 跟随系统环境
 
 # HTTP 测试工具的受管出口；不影响 Kali 其他工具、外部 MCP 或大模型 API。
 # 固定 URL 是否固定公网 IP 取决于供应商。运行中的工具使用启动时快照。

@@ -78,30 +78,45 @@ test.describe('update source management', () => {
         const save = main.getByRole('button', { name: '保存更新源', exact: true });
         await expect(save).toBeDisabled();
 
+        const proxyInput = main.getByRole('textbox', { name: '更新代理（留空 = 跟随系统环境）' });
+        await expect(proxyInput).toHaveValue('');
+
         await address.fill(' ' + newRepo + ' ');
+        await proxyInput.fill(' http://192.168.1.2:7890 ');
         mockApi.fail('POST', '/api/system/update/source', '示例地址暂时无法保存');
         await save.click();
         await expect(main.getByText('示例地址暂时无法保存', { exact: true })).toBeVisible();
         await expect(address).toHaveValue(' ' + newRepo + ' ');
+        await expect(proxyInput).toHaveValue(' http://192.168.1.2:7890 ');
 
         mockApi.respond('POST', '/api/system/update/source', { json: {
-            source: updateSource(newRepo)
+            source: { ...updateSource(newRepo), proxy: 'http://192.168.1.2:7890', proxyConfigured: true }
         } });
         await save.click();
         await expect(address).toHaveValue(newRepo);
+        await expect(proxyInput).toHaveValue('http://192.168.1.2:7890');
         await expect(main.getByText(newRepo, { exact: true })).toBeVisible();
+        await expect(main.getByText('http://192.168.1.2:7890', { exact: true })).toBeVisible();
+
+        mockApi.respond('GET', '/api/system/update/branches', { json: {
+            repo: newRepo, defaultBranch: 'main', branches: ['main', 'dev']
+        } });
+        await main.getByRole('button', { name: '获取远端分支', exact: true }).click();
+        expect(mockApi.calls('GET', '/api/system/update/branches')[0].query).toContain('proxy=http%3A%2F%2F192.168.1.2%3A7890');
 
         await address.clear();
+        await proxyInput.clear();
         mockApi.respond('POST', '/api/system/update/source', { json: {
             source: updateSource('')
         } });
         await save.click();
         await expect(main.getByText(defaultRepo, { exact: true })).toBeVisible();
+        await expect(main.getByText('跟随系统环境', { exact: true })).toBeVisible();
         await expect(save).toBeDisabled();
         expect(mockApi.writes().map(({ path, body }) => [path, body])).toEqual([
-            ['/api/system/update/source', { repo: newRepo, branch: '' }],
-            ['/api/system/update/source', { repo: newRepo, branch: '' }],
-            ['/api/system/update/source', { repo: '', branch: '' }]
+            ['/api/system/update/source', { repo: newRepo, branch: '', proxy: 'http://192.168.1.2:7890' }],
+            ['/api/system/update/source', { repo: newRepo, branch: '', proxy: 'http://192.168.1.2:7890' }],
+            ['/api/system/update/source', { repo: '', branch: '', proxy: '' }]
         ]);
     });
 });

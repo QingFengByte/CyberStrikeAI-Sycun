@@ -5933,8 +5933,12 @@
     "defaultBranchTag": "По умолчанию",
     "fetchBranches": "Получить ветки",
     "branchesLoaded": "Загружено веток: {{n}}",
-    "sourceSaveBranchHint": "Сохранение запишет update.repo и update.branch в config.yaml; следующее обновление переключит ветку.",
-    "branchSwitchTag": "Переключение ветки: {{from}} → {{to}}"
+    "sourceSaveBranchHint": "Сохранение запишет update.repo, update.branch и update.proxy в config.yaml; следующее обновление применит их для Git и сборки.",
+    "branchSwitchTag": "Переключение ветки: {{from}} → {{to}}",
+    "proxy": "Прокси обновления",
+    "followSystemEnv": "Из окружения системы",
+    "proxyLabel": "Прокси обновления (пусто = окружение системы)",
+    "proxyPlaceholder": "Напр. http://192.168.1.2:7890 или socks5://127.0.0.1:1080 (в VM/WSL укажите LAN IP хоста)"
   },
   "pluginHub": {
     "title": "Платформа плагинов",

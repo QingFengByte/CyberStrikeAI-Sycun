@@ -59,13 +59,15 @@ type Config struct {
 	Update       UpdateConfig          `yaml:"update,omitempty" json:"update,omitempty"`
 }
 
-// UpdateConfig 一键更新的更新源（可选）：仓库地址与目标分支。
-// 仓库留空即官方仓库（internal/update.DefaultRepoURL）；分支留空即跟随该仓库的默认分支。
+// UpdateConfig 一键更新的更新源（可选）：仓库地址、目标分支与更新代理。
+// 仓库留空即官方仓库（internal/update.DefaultRepoURL）；分支留空即跟随该仓库的默认分支；代理留空即继承进程环境。
 type UpdateConfig struct {
-	// Repo 更新源仓库地址（https/http/ssh/git/file:// 或本机绝对路径）；留空 = 官方仓库。
+	// Repo 更新源仓库地址（https/http/ssh/git/file://、git@host:owner/repo.git 或本机绝对路径）；留空 = 官方仓库。
 	Repo string `yaml:"repo,omitempty" json:"repo,omitempty"`
 	// Branch 目标分支名（如 main、feat/plugin-capability-platform）；留空 = 跟随仓库默认分支。
 	Branch string `yaml:"branch,omitempty" json:"branch,omitempty"`
+	// Proxy 更新与重编译子进程（git / go build / npm）使用的代理地址（http/https/socks5/socks5h://host:port）；留空 = 跟随系统环境。
+	Proxy string `yaml:"proxy,omitempty" json:"proxy,omitempty"`
 }
 
 type EnsureLocalConfigResult struct {
@@ -1741,26 +1743,37 @@ func ValidateContextSettings(prefix string, window int, profile string) error {
 	return nil
 }
 
-// LoadUpdateRepo 只读 update 段的 repo 字段，不加载也不校验文件其余部分：命令行一键更新
-// 必须与页面用同一个更新源，而配置里其它段落坏掉不该拦住"把源码更新好"这条修复路径。
-// 文件不存在不是错误（未配置 = 官方仓库）；YAML 解析失败则报错，不去猜更新源。
-func LoadUpdateRepo(path string) (string, error) {
+// LoadUpdateConfig 只读 update 段（repo / branch / proxy），不加载也不校验文件其余部分：命令行一键更新
+// 必须与页面用同一套更新源与更新代理，而配置里其它段落坏掉不该拦住"把源码更新好"这条修复路径。
+// 文件不存在不是错误（未配置 = 官方仓库默认分支、无独立代理）；YAML 解析失败则报错，不去猜更新源。
+func LoadUpdateConfig(path string) (UpdateConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", nil
+			return UpdateConfig{}, nil
 		}
-		return "", fmt.Errorf("读取配置文件失败: %w", err)
+		return UpdateConfig{}, fmt.Errorf("读取配置文件失败: %w", err)
 	}
 	var thin struct {
-		Update struct {
-			Repo string `yaml:"repo"`
-		} `yaml:"update"`
+		Update UpdateConfig `yaml:"update"`
 	}
 	if err := yaml.Unmarshal(data, &thin); err != nil {
-		return "", fmt.Errorf("解析配置文件失败: %w", err)
+		return UpdateConfig{}, fmt.Errorf("解析配置文件失败: %w", err)
 	}
-	return strings.TrimSpace(thin.Update.Repo), nil
+	return UpdateConfig{
+		Repo:   strings.TrimSpace(thin.Update.Repo),
+		Branch: strings.TrimSpace(thin.Update.Branch),
+		Proxy:  strings.TrimSpace(thin.Update.Proxy),
+	}, nil
+}
+
+// LoadUpdateRepo 只读 update 段的 repo 字段；保留给旧调用方使用，行为与 LoadUpdateConfig 一致。
+func LoadUpdateRepo(path string) (string, error) {
+	cfg, err := LoadUpdateConfig(path)
+	if err != nil {
+		return "", err
+	}
+	return cfg.Repo, nil
 }
 
 // FileVersion 读一个配置文件形态 YAML 的顶层 version 字段。仓库里的 config.example.yaml

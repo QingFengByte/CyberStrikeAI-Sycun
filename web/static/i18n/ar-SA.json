@@ -4895,8 +4895,12 @@
     "defaultBranchTag": "افتراضي",
     "fetchBranches": "جلب الفروع البعيدة",
     "branchesLoaded": "تم جلب {{n}} فرعاً",
-    "sourceSaveBranchHint": "يحفظ update.repo و update.branch في ملف الإعدادات وسيتم التبديل عند التحديث القادم.",
-    "branchSwitchTag": "تبديل الفرع: {{from}} → {{to}}"
+    "sourceSaveBranchHint": "يحفظ update.repo و update.branch و update.proxy في ملف الإعدادات ليتم تطبيقها عند التحديث القادم.",
+    "branchSwitchTag": "تبديل الفرع: {{from}} → {{to}}",
+    "proxy": "وكيل التحديث",
+    "followSystemEnv": "اتباع بيئة النظام",
+    "proxyLabel": "وكيل التحديث (فارغ = اتباع بيئة النظام)",
+    "proxyPlaceholder": "مثال: http://192.168.1.2:7890 أو socks5://127.0.0.1:1080"
   },
   "pluginHub": {
     "title": "منصة قدرات الإضافات",

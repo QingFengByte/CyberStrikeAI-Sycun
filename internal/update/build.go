@@ -37,19 +37,20 @@ func toolchain(ctx context.Context, root string) (string, bool) {
 // name: a build that fails halfway must not leave a truncated binary where the running
 // one lives. Output is returned on failure because the operator needs the compiler's
 // message, not "build failed".
-func build(ctx context.Context, root, outPath string) error {
+func build(ctx context.Context, root, outPath, proxyURL string) error {
+	subEnv := subprocessProxyEnv(root, proxyURL)
 	if _, err := os.Stat(filepath.Join(root, "runtime", "pi", "package.json")); err == nil {
-		if _, err = agentruntime.PreparePiRuntime(ctx, filepath.Join(root, "runtime", "pi")); err != nil {
-			return err
+		if _, err = agentruntime.PreparePiRuntimeWithEnv(ctx, filepath.Join(root, "runtime", "pi"), subEnv); err != nil {
+			return fmt.Errorf("%s", formatBuildError(err.Error(), proxyURL))
 		}
 	}
 	cmd := exec.CommandContext(ctx, "go", "build", "-o", outPath, "./cmd/server")
 	cmd.Dir = root
 	// The module cache goes next to the install rather than into whoever's HOME started
 	// the service, so a first build under a service account cannot fail on a HOME that is
-	// not writable.
-	if home := os.Getenv("HOME"); home == "" || home == "/" {
-		cmd.Env = append(os.Environ(), "HOME="+root)
+	// not writable. When update.proxy is set, module downloads inherit it here too.
+	if len(subEnv) > 0 {
+		cmd.Env = subEnv
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -57,7 +58,7 @@ func build(ctx context.Context, root, outPath string) error {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return fmt.Errorf("%s", tail(msg, 4000))
+		return fmt.Errorf("%s", formatBuildError(tail(msg, 4000), proxyURL))
 	}
 	if _, err := os.Stat(outPath); err != nil {
 		return fmt.Errorf("go build reported success but produced no binary at %s", outPath)

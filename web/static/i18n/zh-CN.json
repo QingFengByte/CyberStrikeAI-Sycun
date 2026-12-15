@@ -213,7 +213,7 @@
     "sourceUrl": "更新源仓库",
     "sourceBranch": "源默认分支",
     "sourceUrlLabel": "更新源仓库地址",
-    "sourceRepoHint": "留空即使用官方仓库；可改为自己的二开或镜像地址。",
+    "sourceRepoHint": "留空即使用官方仓库；可改为自己的二开、SSH（git@host:owner/repo.git）或镜像加速地址。",
     "sourceSaveBtn": "保存更新源",
     "sourceSaveOk": "更新源已保存",
     "sourceSaveFailed": "保存更新源失败：{{reason}}",
@@ -3342,8 +3342,12 @@
     "defaultBranchTag": "默认",
     "fetchBranches": "获取远端分支",
     "branchesLoaded": "已获取 {{n}} 个远端分支",
-    "sourceSaveBranchHint": "保存会修改配置文件中的 update.repo 与 update.branch，下次点击「更新」时自动拉取并切换至该分支。",
-    "branchSwitchTag": "切换分支：{{from}} → {{to}}"
+    "sourceSaveBranchHint": "保存会修改配置文件中的 update.repo、update.branch 与 update.proxy，下次点击「更新」时自动生效（Git 拉取与编译均走该代理）。",
+    "branchSwitchTag": "切换分支：{{from}} → {{to}}",
+    "proxy": "更新代理",
+    "followSystemEnv": "跟随系统环境",
+    "proxyLabel": "更新代理（留空 = 跟随系统环境）",
+    "proxyPlaceholder": "例如 http://192.168.1.2:7890 或 socks5://127.0.0.1:1080（虚拟机/WSL 请填宿主机局域网 IP）"
   },
   "settingsBasic": {
     "basicTitle": "基本设置",

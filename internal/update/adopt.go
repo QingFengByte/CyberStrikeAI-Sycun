@@ -123,7 +123,7 @@ func Preview(ctx context.Context, opts Options) (*AdoptPlan, error) {
 	if _, err := gitCmd(ctx, tmp, "init", "--quiet", "--bare"); err != nil {
 		return nil, err
 	}
-	branch, commit, subject, err := fetchSourceBranch(ctx, tmp, source, opts.Branch)
+	branch, commit, subject, err := fetchSourceBranch(ctx, tmp, source, opts.Branch, opts.Proxy)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func Adopt(ctx context.Context, opts Options, onStep func(Step)) (*Result, error
 		return nil, &Error{Reason: "init_failed", Message: "添加远端失败：" + err.Error()}
 	}
 
-	branch, commit, subject, err := fetchSourceBranch(ctx, root, source, opts.Branch)
+	branch, commit, subject, err := fetchSourceBranch(ctx, root, source, opts.Branch, opts.Proxy)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +314,10 @@ func adoptPreflight(ctx context.Context, opts Options) (root, source string, err
 	}
 	source = opts.repoURL()
 	if !ValidRemoteURL(source) {
-		return "", "", &Error{Reason: "bad_source", Message: "更新源仓库地址不合法（只允许 https/http/ssh/git/file:// 或本机绝对路径）"}
+		return "", "", &Error{Reason: "bad_source", Message: "更新源仓库地址不合法（只允许 https/http/ssh/git/file://、git@host:owner/repo.git 或本机绝对路径）"}
+	}
+	if proxy := strings.TrimSpace(opts.Proxy); proxy != "" && !ValidProxyURL(proxy) {
+		return "", "", &Error{Reason: "bad_proxy", Message: "更新代理地址不合法（只允许 http/https/socks5/socks5h://host:port）"}
 	}
 	return root, source, nil
 }
@@ -323,15 +326,16 @@ func adoptPreflight(ctx context.Context, opts Options) (root, source string, err
 // that ended up being, its short commit and its subject. Both callers fetch into a
 // repository of their own.
 func fetchSource(ctx context.Context, repo, source string) (string, string, string, error) {
-	return fetchSourceBranch(ctx, repo, source, "")
+	return fetchSourceBranch(ctx, repo, source, "", "")
 }
 
-func fetchSourceBranch(ctx context.Context, repo, source, configuredBranch string) (string, string, string, error) {
+func fetchSourceBranch(ctx context.Context, repo, source, configuredBranch, configuredProxy string) (string, string, string, error) {
+	proxy := strings.TrimSpace(configuredProxy)
 	branch := strings.TrimSpace(configuredBranch)
 	if branch == "" {
-		out, err := gitCmd(ctx, repo, "ls-remote", "--symref", source, "HEAD")
+		out, err := gitNetworkCmd(ctx, repo, proxy, source, "ls-remote", "--symref", source, "HEAD")
 		if err != nil {
-			return "", "", "", &Error{Reason: "fetch_failed", Message: "读取远端默认分支失败：" + err.Error()}
+			return "", "", "", &Error{Reason: "fetch_failed", Message: formatRemoteAccessError("读取远端默认分支失败", source, proxy, err)}
 		}
 		branch = parseDefaultBranch(out)
 		if branch == "" {
@@ -340,9 +344,9 @@ func fetchSourceBranch(ctx context.Context, repo, source, configuredBranch strin
 	} else if !ValidName(branch) {
 		return "", "", "", &Error{Reason: "bad_branch", Message: "配置的目标分支名不合法：" + branch}
 	}
-	if _, err := gitCmd(ctx, repo, "fetch", "--quiet", "--no-tags", "--recurse-submodules=no",
+	if _, err := gitNetworkCmd(ctx, repo, proxy, source, "fetch", "--quiet", "--no-tags", "--recurse-submodules=no",
 		source, "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
-		return "", "", "", &Error{Reason: "fetch_failed", Message: "拉取失败：" + err.Error()}
+		return "", "", "", &Error{Reason: "fetch_failed", Message: formatRemoteAccessError("拉取失败", source, proxy, err)}
 	}
 	ref := "origin/" + branch
 	commit, err := gitCmd(ctx, repo, "rev-parse", "--short", ref)

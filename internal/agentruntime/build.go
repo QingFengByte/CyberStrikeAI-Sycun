@@ -68,7 +68,17 @@ func PreparePiRuntime(ctx context.Context, root string) (string, error) {
 	return preparePiRuntime(ctx, root, "")
 }
 
+// PreparePiRuntimeWithEnv publishes a Pi worker bundle using baseEnv when non-empty (for
+// example, carrying an explicit update proxy into `npm ci` under systemd).
+func PreparePiRuntimeWithEnv(ctx context.Context, root string, baseEnv []string) (string, error) {
+	return preparePiRuntimeWithEnv(ctx, root, "", baseEnv)
+}
+
 func preparePiRuntime(ctx context.Context, root, node string) (string, error) {
+	return preparePiRuntimeWithEnv(ctx, root, node, nil)
+}
+
+func preparePiRuntimeWithEnv(ctx context.Context, root, node string, baseEnv []string) (string, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return "", err
@@ -130,7 +140,11 @@ func preparePiRuntime(ctx context.Context, root, node string) (string, error) {
 			cmd = exec.CommandContext(ctx, "cmd.exe", append([]string{"/d", "/c", "npm"}, args...)...)
 		}
 		cmd.Dir = stage
-		cmd.Env = append(os.Environ(), "PATH="+filepath.Dir(node)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		env := baseEnv
+		if len(env) == 0 {
+			env = os.Environ()
+		}
+		cmd.Env = append(append([]string(nil), env...), "PATH="+filepath.Dir(node)+string(os.PathListSeparator)+os.Getenv("PATH"))
 		var output bytes.Buffer
 		cmd.Stdout = &output
 		cmd.Stderr = &output

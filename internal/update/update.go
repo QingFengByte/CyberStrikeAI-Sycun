@@ -83,6 +83,9 @@ func ValidRemoteURL(s string) bool {
 	if strings.HasPrefix(s, "/") || filepath.IsAbs(s) {
 		return true
 	}
+	if scpRemotePattern.MatchString(s) {
+		return true
+	}
 	return urlSchemePattern.MatchString(s)
 }
 
@@ -122,6 +125,7 @@ type Options struct {
 	Root   string
 	Repo   string
 	Branch string
+	Proxy  string
 	// BinaryName overrides the executable swapped after a successful update. Empty
 	// means "cyberstrike-ai" in Root; "none" means leave the binary alone.
 	BinaryName string
@@ -185,6 +189,9 @@ type Snapshot struct {
 	TargetBranch     string `json:"targetBranch,omitempty"`
 	BranchConfigured bool   `json:"branchConfigured,omitempty"`
 	BranchSwitch     bool   `json:"branchSwitch,omitempty"`
+	// Proxy is the redacted update proxy endpoint when configured.
+	Proxy           string `json:"proxy,omitempty"`
+	ProxyConfigured bool   `json:"proxyConfigured,omitempty"`
 	Commit           string `json:"commit"`
 	Subject          string `json:"subject"`
 	CommittedAt      string `json:"committedAt"`
@@ -289,9 +296,13 @@ func ListBranches(ctx context.Context, opts Options) (string, []string, error) {
 	if !ValidRemoteURL(repo) {
 		return "", nil, fmt.Errorf("配置的更新源仓库地址不合法")
 	}
-	out, err := gitCmd(ctx, root, "ls-remote", "--symref", repo, "HEAD", "refs/heads/*")
+	proxy := strings.TrimSpace(opts.Proxy)
+	if proxy != "" && !ValidProxyURL(proxy) {
+		return "", nil, fmt.Errorf("配置的更新代理地址不合法（只允许 http/https/socks5/socks5h://host:port）")
+	}
+	out, err := gitNetworkCmd(ctx, root, proxy, repo, "ls-remote", "--symref", repo, "HEAD", "refs/heads/*")
 	if err != nil {
-		return "", nil, fmt.Errorf("无法读取远端分支 %s：%s", repo, strings.TrimSpace(err.Error()))
+		return "", nil, fmt.Errorf("%s", formatRemoteAccessError("无法读取远端分支", repo, proxy, err))
 	}
 	defaultBranch := parseDefaultBranch(out)
 	seen := map[string]bool{}
@@ -331,22 +342,29 @@ func Status(ctx context.Context, opts Options) (*Snapshot, error) {
 		return nil, err
 	}
 	configuredBranch := strings.TrimSpace(opts.Branch)
+	configuredProxy := strings.TrimSpace(opts.Proxy)
 	snap := &Snapshot{
 		Root:             root,
 		Repo:             opts.repoURL(),
 		RepoConfigured:   strings.TrimSpace(opts.Repo) != "",
 		TargetBranch:     configuredBranch,
 		BranchConfigured: configuredBranch != "",
+		Proxy:            RedactProxyURL(configuredProxy),
+		ProxyConfigured:  configuredProxy != "",
 		Incoming:         []Commit{},
 		LocalChanges:     []Change{},
 		BlockingChanges:  []Change{},
 	}
 	if !ValidRemoteURL(snap.Repo) {
-		snap.CheckError = "配置的更新源仓库地址不合法（只允许 https/http/ssh/git/file:// 或本机绝对路径）"
+		snap.CheckError = "配置的更新源仓库地址不合法（只允许 https/http/ssh/git/file://、git@host:owner/repo.git 或本机绝对路径）"
 		return snap, nil
 	}
 	if configuredBranch != "" && !ValidName(configuredBranch) {
 		snap.CheckError = "配置的目标分支名不合法"
+		return snap, nil
+	}
+	if configuredProxy != "" && !ValidProxyURL(configuredProxy) {
+		snap.CheckError = "配置的更新代理地址不合法（只允许 http/https/socks5/socks5h://host:port）"
 		return snap, nil
 	}
 
@@ -471,10 +489,11 @@ func check(ctx context.Context, opts Options) (*Snapshot, error) {
 	}
 	root := snap.Root
 
+	proxy := strings.TrimSpace(opts.Proxy)
 	target := strings.TrimSpace(opts.Branch)
 	if target == "" {
 		var resolveErr error
-		target, resolveErr = resolveDefaultBranch(ctx, root, snap.Repo)
+		target, resolveErr = resolveDefaultBranch(ctx, root, snap.Repo, proxy)
 		if resolveErr != nil {
 			snap.CheckError = resolveErr.Error()
 			return snap, nil
@@ -489,9 +508,9 @@ func check(ctx context.Context, opts Options) (*Snapshot, error) {
 	// --recurse-submodules=no and --prune keep the fetch to this repository's own
 	// history. A branch-scoped fetch means a source with many refs cannot turn the
 	// update check into a full clone.
-	if _, err := gitCmd(ctx, root, "fetch", "--quiet", "--no-tags", "--prune", "--recurse-submodules=no",
+	if _, err := gitNetworkCmd(ctx, root, proxy, snap.Repo, "fetch", "--quiet", "--no-tags", "--prune", "--recurse-submodules=no",
 		snap.Repo, "+refs/heads/"+target+":refs/remotes/"+urlRefNamespace+"/"+target); err != nil {
-		snap.CheckError = err.Error()
+		snap.CheckError = formatRemoteAccessError("无法拉取更新源仓库", snap.Repo, proxy, err)
 		return snap, nil
 	}
 
@@ -545,10 +564,10 @@ func check(ctx context.Context, opts Options) (*Snapshot, error) {
 // resolveDefaultBranch asks the source repository which branch it publishes as its
 // default. It is the one naming decision in the update path, and the source makes it,
 // so nothing needs configuring and a source whose default is not "main" still works.
-func resolveDefaultBranch(ctx context.Context, root, source string) (string, error) {
-	out, err := gitCmd(ctx, root, "ls-remote", "--symref", source, "HEAD")
+func resolveDefaultBranch(ctx context.Context, root, source, proxy string) (string, error) {
+	out, err := gitNetworkCmd(ctx, root, proxy, source, "ls-remote", "--symref", source, "HEAD")
 	if err != nil {
-		return "", fmt.Errorf("无法访问更新源仓库 %s：%s", source, strings.TrimSpace(err.Error()))
+		return "", fmt.Errorf("%s", formatRemoteAccessError("无法访问更新源仓库", source, proxy, err))
 	}
 	branch := parseDefaultBranch(out)
 	if branch == "" {

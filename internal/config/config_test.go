@@ -419,7 +419,7 @@ func TestLoadUpdateRepoReadsOnlyTheSourceField(t *testing.T) {
 	path := filepath.Join(dir, "config.yaml")
 	// The rest of the file may be broken or unvalidatable; the CLI only asks for the
 	// update source, and a full config load must not be a precondition for updating.
-	if err := os.WriteFile(path, []byte("update:\n  repo: https://github.com/Sycun/CyberStrikeAI.git\nserver:\n  port: 8088\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("update:\n  repo: https://github.com/Sycun/CyberStrikeAI.git\n  branch: main\n  proxy: http://192.168.1.2:7890\nserver:\n  port: 8088\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := LoadUpdateRepo(path)
@@ -428,6 +428,13 @@ func TestLoadUpdateRepoReadsOnlyTheSourceField(t *testing.T) {
 	}
 	if repo != "https://github.com/Sycun/CyberStrikeAI.git" {
 		t.Fatalf("repo = %q, want the configured address", repo)
+	}
+	uCfg, err := LoadUpdateConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uCfg.Repo != "https://github.com/Sycun/CyberStrikeAI.git" || uCfg.Branch != "main" || uCfg.Proxy != "http://192.168.1.2:7890" {
+		t.Fatalf("LoadUpdateConfig = %+v, want repo+branch+proxy", uCfg)
 	}
 
 	// Unset and missing files both mean "the official repository is the default".

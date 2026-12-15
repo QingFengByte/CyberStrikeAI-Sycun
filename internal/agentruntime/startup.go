@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -15,14 +17,24 @@ import (
 // The first upgrade from Eino is executed by the OLD updater, which only builds
 // Go and knows nothing about Pi. Do not rely on that updater preparing a worker.
 func EnsurePiRuntime(ctx context.Context, node, configuredWorker string) error {
+	return EnsurePiRuntimeWithProxy(ctx, node, configuredWorker, "")
+}
+
+// EnsurePiRuntimeWithProxy prepares and validates the Pi worker, forwarding an optional
+// proxy URL to `npm ci` when no prebuilt worker bundle exists yet.
+func EnsurePiRuntimeWithProxy(ctx context.Context, node, configuredWorker, proxyURL string) error {
 	worker, err := ResolveWorker(configuredWorker)
 	if err != nil && configuredWorker == "" {
+		var baseEnv []string
+		if p := strings.TrimSpace(proxyURL); p != "" {
+			baseEnv = proxyOverrideEnv(os.Environ(), p)
+		}
 		for _, candidate := range workerCandidates() {
 			root := filepath.Dir(filepath.Dir(candidate))
 			if _, sourceErr := SourceFingerprint(root); sourceErr != nil {
 				continue
 			}
-			worker, err = preparePiRuntime(ctx, root, node)
+			worker, err = preparePiRuntimeWithEnv(ctx, root, node, baseEnv)
 			break
 		}
 	}
@@ -59,4 +71,23 @@ func EnsurePiRuntime(ctx context.Context, node, configuredWorker string) error {
 		return fmt.Errorf("Pi runtime readiness check failed; verify Node.js >=22.19 and rebuild with bash scripts/build-pi-runtime.sh")
 	}
 	return nil
+}
+
+func proxyOverrideEnv(base []string, proxyURL string) []string {
+	keys := map[string]bool{
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true,
+		"http_proxy": true, "https_proxy": true, "all_proxy": true,
+	}
+	out := make([]string, 0, len(base)+len(keys))
+	for _, kv := range base {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok && keys[k] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	for k := range keys {
+		out = append(out, k+"="+proxyURL)
+	}
+	return out
 }
