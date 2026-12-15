@@ -13,7 +13,7 @@ import { IconRefresh, IconTick } from '@douyinfe/semi-icons';
 import { api, errorMessage } from '../../../lib/http';
 import { useAuth } from '../../../lib/auth';
 import { useT } from '../../../lib/i18n';
-import { modelChannelName } from '../../../lib/model-channel';
+import { modelChannelName, resolveEffectiveVision } from '../../../lib/model-channel';
 import { useResource } from '../../../components/hooks';
 import {
     CopyButton, ErrorBanner, JsonViewer, KeyValueList, SectionCard, confirmAction, toastError, toastSuccess, toastWarning
@@ -100,7 +100,8 @@ export default function BasicSection({ active = true }) {
         const defaultId = data.ai?.default_channel;
         const tools = Array.isArray(data.tools) ? data.tools : [];
         const enabledTools = tools.filter(tool => tool.enabled).length;
-        const visionOn = Boolean(data.vision?.enabled && String(data.vision?.model || '').trim());
+        const visionState = resolveEffectiveVision(data);
+        const visionOn = visionState.ready;
         const knowledgeOn = Boolean(data.knowledge?.enabled);
         return [
             { label: t('settings.defaultChannel', null, '默认 AI 通道'), value: defaultId ? modelChannelName(defaultId, channels[defaultId]) : '—' },
@@ -116,7 +117,7 @@ export default function BasicSection({ active = true }) {
                 label: t('settings.visionLabel', null, '视觉模型'),
                 value: (
                     <span className="settings-overview-inline">
-                        <span>{data.vision?.enabled ? (data.vision.model || '已启用') : '未启用'}</span>
+                        <span>{data.vision?.enabled ? (visionState.model || '已启用') : '未启用'}</span>
                         <Button
                             size="small"
                             theme="borderless"

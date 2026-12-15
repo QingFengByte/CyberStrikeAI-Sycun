@@ -7,7 +7,12 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Banner, Button, Collapse, Input, Select, Space, Switch, Tag, Typography } from '@douyinfe/semi-ui';
 import { api } from '../../../lib/http';
 import { useT } from '../../../lib/i18n';
-import { modelChannelName } from '../../../lib/model-channel';
+import {
+    isKnownTextOnlyChannelModel,
+    modelChannelOptions,
+    resolveEffectiveVision,
+    resolveVisionChannel
+} from '../../../lib/model-channel';
 import { ErrorBanner, KeyValueList, SectionCard, toastSuccess } from '../../../components/ui';
 import { Hint } from './common';
 
@@ -27,6 +32,7 @@ function normalizeProvider(raw) {
 function visionValues(vision = {}) {
     return {
         enabled: Boolean(vision.enabled),
+        channel_id: String(vision.channel_id || '').trim(),
         provider: normalizeProvider(vision.provider),
         base_url: vision.base_url || '',
         api_key: vision.api_key || '',
@@ -51,38 +57,10 @@ function parseNonNegInt(raw) {
     return Number.isSafeInteger(num) && num >= 0 ? num : null;
 }
 
-function resolveDefaultChannel(config) {
-    const channels = config?.ai?.channels || {};
-    const defaultId = config?.ai?.default_channel || '';
-    if (defaultId && channels[defaultId]) {
-        const ch = channels[defaultId];
-        return {
-            channelId: defaultId,
-            displayName: modelChannelName(defaultId, ch),
-            openai: {
-                provider: ch.provider || 'openai_compatible',
-                base_url: ch.base_url || '',
-                api_key: ch.api_key || '',
-                model: ch.model || ''
-            }
-        };
-    }
-    const oa = config?.openai || {};
-    return {
-        channelId: '',
-        displayName: oa.model || '',
-        openai: {
-            provider: oa.provider || 'openai_compatible',
-            base_url: oa.base_url || '',
-            api_key: oa.api_key || '',
-            model: oa.model || ''
-        }
-    };
-}
-
 export default function VisionPanel({ config, canWrite, reloadConfig, focused }) {
     const t = useT();
     const cardRef = useRef(null);
+    const channelLabelId = useId();
     const providerLabelId = useId();
     const detailLabelId = useId();
     const pickerLabelId = useId();
@@ -111,17 +89,44 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
     }, [focused]);
 
     const locked = !canWrite || saving || Boolean(busy);
-    const fallbackChannel = resolveDefaultChannel(config);
-    const effectiveProvider = form.provider || normalizeProvider(fallbackChannel.openai.provider) || 'openai_compatible';
-    const effectiveBaseUrl = form.base_url.trim() || fallbackChannel.openai.base_url || (
+    const defaultChannel = resolveVisionChannel(config, '');
+    const selectedChannel = resolveVisionChannel(config, form.channel_id);
+    const visionState = resolveEffectiveVision(config, form);
+    const channels = config?.ai?.channels || {};
+    const savedChannelEntries = Object.entries(channels).sort(([a], [b]) => a.localeCompare(b));
+
+    const channelOptions = [
+        {
+            value: '',
+            label: defaultChannel.displayName
+                ? `${t('settingsBasic.visionFollowDefaultChannel', null, '跟随默认 AI 通道')} · ${defaultChannel.displayName}`
+                : t('settingsBasic.visionFollowDefaultChannel', null, '跟随默认 AI 通道')
+        },
+        ...modelChannelOptions(savedChannelEntries).map(opt => {
+            const chModel = String(channels[opt.value]?.model || '').trim();
+            return { ...opt, label: chModel ? `${opt.label}（${chModel}）` : opt.label };
+        })
+    ];
+    const selectedChannelValue = selectedChannel.explicit && !selectedChannel.missing
+        ? selectedChannel.channelId
+        : form.channel_id;
+    if (selectedChannelValue && !channelOptions.some(opt => opt.value === selectedChannelValue)) {
+        channelOptions.push({
+            value: selectedChannelValue,
+            label: `${selectedChannelValue}（${t('settingsBasic.visionChannelMissingTag', null, '所选通道不存在')}）`
+        });
+    }
+
+    const effectiveProvider = form.provider || normalizeProvider(selectedChannel.openai.provider) || 'openai_compatible';
+    const effectiveBaseUrl = form.base_url.trim() || selectedChannel.openai.base_url || (
         effectiveProvider === 'claude' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1'
     );
 
     const providerOptions = [
         {
             value: '',
-            label: fallbackChannel.displayName
-                ? `${t('settingsBasic.visionProviderReuseOpenAI', null, '默认 AI 通道（留空复用）')} · ${fallbackChannel.displayName}`
+            label: selectedChannel.displayName && !selectedChannel.missing
+                ? `${t('settingsBasic.visionProviderReuseChannel', null, '复用所选通道')} · ${selectedChannel.displayName}`
                 : t('settingsBasic.visionProviderReuseOpenAI', null, '默认 AI 通道（留空复用）')
         },
         { value: 'openai_compatible', label: t('settingsProbe.compatible', null, '兼容 OpenAI 的接口') },
@@ -139,7 +144,7 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
     ];
 
     const update = (field, value) => {
-        if (probe.key !== 'list' || ['provider', 'base_url', 'api_key'].includes(field)) {
+        if (probe.key !== 'list' || ['channel_id', 'provider', 'base_url', 'api_key'].includes(field)) {
             setProbe(EMPTY_PROBE);
         }
         if (!applyPending) setSaveError(null);
@@ -179,6 +184,9 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
         }
         return {
             enabled: Boolean(form.enabled),
+            channel_id: selectedChannel.explicit && !selectedChannel.missing
+                ? selectedChannel.channelId
+                : form.channel_id.trim(),
             provider: form.provider.trim(),
             base_url: form.base_url.trim(),
             api_key: form.api_key,
@@ -202,8 +210,12 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
     const save = async () => {
         if (locked || !dirty) return;
         setSaveError(null);
-        if (form.enabled && !form.model.trim()) {
-            setSaveError(new Error(t('settingsBasic.visionModelRequired', null, '启用视觉分析时请填写视觉模型名称')));
+        if (selectedChannel.missing) {
+            setSaveError(new Error(t('settingsBasic.visionChannelMissingError', null, '视觉分析所选模型通道不存在，请重新选择通道')));
+            return;
+        }
+        if (form.enabled && !visionState.model) {
+            setSaveError(new Error(t('settingsBasic.visionModelRequired', null, '启用视觉分析时请填写视觉模型名称，或选择已配置模型的 AI 通道')));
             return;
         }
         let visionPayload;
@@ -239,11 +251,19 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
 
     const testVision = async () => {
         if (locked) return;
-        if (!form.model.trim()) {
+        if (selectedChannel.missing) {
             setProbe({
                 key: 'vision',
                 payload: null,
-                error: new Error(t('settingsBasic.visionTestFillRequired', null, '请填写视觉模型，并确保 API Key 可用（可复用 OpenAI）'))
+                error: new Error(t('settingsBasic.visionChannelMissingError', null, '视觉分析所选模型通道不存在，请重新选择通道'))
+            });
+            return;
+        }
+        if (!visionState.model) {
+            setProbe({
+                key: 'vision',
+                payload: null,
+                error: new Error(t('settingsBasic.visionTestFillRequired', null, '请填写视觉模型或选择已配置模型的通道，并确保 API Key 可用'))
             });
             return;
         }
@@ -252,9 +272,9 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
         try {
             const visionPayload = buildVisionPayload();
             const payload = await api.post('/config/test-vision', {
-                channel_id: fallbackChannel.channelId || undefined,
+                channel_id: selectedChannel.channelId || undefined,
                 vision: visionPayload,
-                openai: fallbackChannel.openai
+                openai: selectedChannel.openai
             });
             setProbe({ key: 'vision', payload, error: null });
         } catch (error) {
@@ -266,16 +286,24 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
 
     const fetchModels = async () => {
         if (locked) return;
+        if (selectedChannel.missing && !form.api_key) {
+            setProbe({
+                key: 'list',
+                payload: null,
+                error: new Error(t('settingsBasic.visionChannelMissingError', null, '视觉分析所选模型通道不存在，请重新选择通道'))
+            });
+            return;
+        }
         setBusy('list');
         setProbe(EMPTY_PROBE);
         const usingOwnKey = Boolean(form.api_key);
         try {
             const payload = await api.post('/config/list-models', {
                 provider: effectiveProvider,
-                credential_scope: usingOwnKey ? 'vision' : (fallbackChannel.channelId ? undefined : 'openai'),
-                channel_id: !usingOwnKey && fallbackChannel.channelId ? fallbackChannel.channelId : undefined,
+                credential_scope: usingOwnKey ? 'vision' : (selectedChannel.channelId ? undefined : 'openai'),
+                channel_id: !usingOwnKey && selectedChannel.channelId ? selectedChannel.channelId : undefined,
                 base_url: effectiveBaseUrl,
-                api_key: usingOwnKey ? form.api_key : fallbackChannel.openai.api_key
+                api_key: usingOwnKey ? form.api_key : selectedChannel.openai.api_key
             });
             setProbe({ key: 'list', payload, error: null });
         } catch (error) {
@@ -286,10 +314,17 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
     };
 
     const statusTag = form.enabled
-        ? (form.model.trim()
-            ? <Tag color="green" size="small">{`${t('common.enabled', null, '已启用')} · ${form.model.trim()}`}</Tag>
-            : <Tag color="amber" size="small">待填写模型</Tag>)
+        ? (selectedChannel.missing
+            ? <Tag color="red" size="small">{t('settingsBasic.visionChannelMissingTag', null, '所选通道不存在')}</Tag>
+            : visionState.model
+                ? <Tag color="green" size="small">{`${t('common.enabled', null, '已启用')} · ${visionState.model}`}</Tag>
+                : <Tag color="amber" size="small">{t('settingsBasic.visionModelPendingTag', null, '待填写模型')}</Tag>)
         : <Tag color="grey" size="small">{t('common.disabled', null, '未启用')}</Tag>;
+
+    const warnTextOnlyInherited = form.enabled
+        && !form.model.trim()
+        && !form.base_url.trim()
+        && isKnownTextOnlyChannelModel(config, selectedChannel);
 
     const listedModels = probe.key === 'list' && Array.isArray(probe.payload?.models) ? probe.payload.models : [];
 
@@ -340,13 +375,26 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
                 </div>
 
                 <div className="settings-vision-grid">
+                    <div className="settings-field">
+                        <Text id={channelLabelId} type="tertiary" size="small">{t('settingsBasic.visionReuseChannel', null, '复用模型通道')}</Text>
+                        <Select
+                            value={selectedChannelValue}
+                            onChange={value => update('channel_id', value)}
+                            optionList={channelOptions}
+                            aria-labelledby={channelLabelId}
+                            disabled={locked}
+                            style={{ width: '100%' }}
+                        />
+                    </div>
                     <label className="settings-field">
                         <Text type="tertiary" size="small">{t('settingsBasic.visionModel', null, '视觉模型')}</Text>
                         <Input
                             value={form.model}
                             onChange={value => update('model', value)}
                             readOnly={locked}
-                            placeholder={t('settingsBasic.visionModelPlaceholder', null, 'qwen-vl-max')}
+                            placeholder={!selectedChannel.missing && selectedChannel.openai.model
+                                ? t('settingsBasic.visionModelReuseChannelPlaceholder', { model: selectedChannel.openai.model }, `留空复用通道模型（${selectedChannel.openai.model}）`)
+                                : t('settingsBasic.visionModelPlaceholder', null, 'qwen-vl-max')}
                         />
                     </label>
                     <div className="settings-field">
@@ -366,8 +414,8 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
                             value={form.base_url}
                             onChange={value => update('base_url', value)}
                             readOnly={locked}
-                            placeholder={fallbackChannel.openai.base_url
-                                ? `留空复用默认通道（${fallbackChannel.openai.base_url}）`
+                            placeholder={!selectedChannel.missing && selectedChannel.openai.base_url
+                                ? t('settingsBasic.visionBaseUrlReuseChannel', { url: selectedChannel.openai.base_url }, `留空复用所选通道（${selectedChannel.openai.base_url}）`)
                                 : t('settingsBasic.visionBaseUrlPlaceholder', null, '留空则复用 OpenAI Base URL')}
                         />
                     </label>
@@ -379,13 +427,27 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
                             value={form.api_key}
                             onChange={value => update('api_key', value)}
                             readOnly={locked}
-                            placeholder={t('settingsBasic.visionApiKeyPlaceholder', null, '留空则复用 OpenAI API Key')}
+                            placeholder={!selectedChannel.missing && selectedChannel.displayName
+                                ? t('settingsBasic.visionApiKeyReuseChannel', { channel: selectedChannel.displayName }, `留空复用所选通道密钥（${selectedChannel.displayName}）`)
+                                : t('settingsBasic.visionApiKeyPlaceholder', null, '留空则复用 OpenAI API Key')}
                         />
                     </label>
                 </div>
 
-                {(applyPending || saveError) && (
+                {(warnTextOnlyInherited || applyPending || saveError) && (
                     <div className="settings-channel-notices">
+                        {warnTextOnlyInherited && (
+                            <Banner
+                                type="warning"
+                                bordered
+                                closeIcon={null}
+                                description={t(
+                                    'settingsBasic.visionTextOnlyChannelWarn',
+                                    { model: selectedChannel.openai.model },
+                                    `当前复用通道的模型（${selectedChannel.openai.model}）通常不支持图片输入。建议在「复用模型通道」中切换到多模态通道，或在「视觉模型」中填写支持识图的模型名称。`
+                                )}
+                            />
+                        )}
                         {applyPending && (
                             <Banner type="warning" bordered closeIcon={null} description={(
                                 <Space wrap>
@@ -425,7 +487,7 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
                                 columns={3}
                                 items={[
                                     { label: t('settingsProbe.result', null, '测试结果'), value: <Tag color="green">{t('settingsBasic.testSuccess', null, '连接成功')}</Tag> },
-                                    { label: t('settingsBasic.visionModel', null, '视觉模型'), value: probe.payload.model || form.model || '—' },
+                                    { label: t('settingsBasic.visionModel', null, '视觉模型'), value: probe.payload.model || visionState.model || '—' },
                                     {
                                         label: t('settingsProbe.latency', null, '响应耗时'),
                                         value: probe.payload.latency_ms != null
@@ -452,7 +514,7 @@ export default function VisionPanel({ config, canWrite, reloadConfig, focused })
                                         filter
                                         aria-labelledby={pickerLabelId}
                                         placeholder={t('settingsBasic.modelsListSelectPlaceholder', null, '请选择模型')}
-                                        value={listedModels.includes(form.model) ? form.model : undefined}
+                                        value={listedModels.includes(form.model) ? form.model : (listedModels.includes(visionState.model) ? visionState.model : undefined)}
                                         optionList={listedModels.map(id => ({ value: id, label: id }))}
                                         onChange={value => update('model', value)}
                                         disabled={locked}

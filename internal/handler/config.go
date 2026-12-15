@@ -913,12 +913,14 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 	previousProxy := h.config.Proxy
 	previousRuntime := h.config.AgentRuntime
 	previousAI, previousOpenAI := h.config.AI, h.config.OpenAI
+	previousVision := h.config.Vision
 	previousHitl := cloneHitlConfig(h.config.Hitl)
 	saved := false
 	defer func() {
 		if !saved {
 			h.config.Proxy = previousProxy
 			h.config.AgentRuntime = previousRuntime
+			h.config.Vision = previousVision
 			if channelUpdate {
 				h.config.AI, h.config.OpenAI = previousAI, previousOpenAI
 			}
@@ -981,14 +983,29 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 	}
 
 	if req.Vision != nil {
-		if req.Vision.Enabled && strings.TrimSpace(req.Vision.Model) == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "启用视觉分析时请填写视觉模型名称"})
+		rawChannelID := strings.TrimSpace(req.Vision.ChannelID)
+		if rawChannelID != "" {
+			normID := config.NormalizeAIChannelID(rawChannelID)
+			if _, ok := h.config.AI.Channels[normID]; !ok {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "视觉分析所选模型通道不存在，请刷新配置后重新选择"})
+				return
+			}
+			req.Vision.ChannelID = normID
+		} else {
+			req.Vision.ChannelID = ""
+		}
+		candidate := *h.config
+		candidate.Vision = *req.Vision
+		effVision, ok := candidate.VisionOpenAIConfig()
+		if req.Vision.Enabled && (!ok || strings.TrimSpace(effVision.Model) == "") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "启用视觉分析时请填写视觉模型名称，或选择已配置模型的 AI 通道"})
 			return
 		}
 		h.config.Vision = *req.Vision
 		h.logger.Info("更新 Vision 配置",
 			zap.Bool("enabled", h.config.Vision.Enabled),
-			zap.String("model", h.config.Vision.Model),
+			zap.String("channel_id", h.config.Vision.ChannelID),
+			zap.String("model", effVision.Model),
 		)
 	}
 
@@ -1882,10 +1899,31 @@ func (h *ConfigHandler) ListModels(c *gin.Context) {
 		baseURL = "https://api.openai.com/v1"
 	}
 
+	var storedHeaders map[string]string
+	h.mu.RLock()
+	if h.config != nil {
+		var stored config.OpenAIConfig
+		var hasStored bool
+		if chID := strings.TrimSpace(req.ChannelID); chID != "" {
+			if ch, ok := h.config.AI.Channels[chID]; ok {
+				stored = ch.ToOpenAIConfig()
+				hasStored = true
+			}
+		} else if req.CredentialScope == "openai" {
+			stored = h.config.OpenAI
+			hasStored = true
+		}
+		if hasStored && sameChannelHeaderIdentity(provider, baseURL, req.APIKey, stored.Provider, stored.BaseURL, stored.APIKey) {
+			storedHeaders = config.ExpandHeaderMap(stored.Headers)
+		}
+	}
+	h.mu.RUnlock()
+
 	tmpCfg := &config.OpenAIConfig{
 		Provider: provider,
 		BaseURL:  baseURL,
 		APIKey:   strings.TrimSpace(req.APIKey),
+		Headers:  storedHeaders,
 	}
 	client := openai.NewClient(tmpCfg, nil, h.logger)
 
@@ -1932,26 +1970,113 @@ func (h *ConfigHandler) ListModels(c *gin.Context) {
 	})
 }
 
-// TestVisionRequest 测试 Vision 模型连接；vision.api_key/base_url 留空时可传 openai 段作回退。
+func normalizeChannelProbeProvider(raw string) string {
+	switch p := strings.ToLower(strings.TrimSpace(raw)); p {
+	case "", "openai", "openai_compatible":
+		return "openai"
+	case "claude", "anthropic":
+		return "claude"
+	default:
+		return p
+	}
+}
+
+func sameChannelHeaderIdentity(providerA, urlA, keyA, providerB, urlB, keyB string) bool {
+	pa := normalizeChannelProbeProvider(providerA)
+	pb := normalizeChannelProbeProvider(providerB)
+	return pa == pb &&
+		probeHeaderURL(pa, urlA) == probeHeaderURL(pb, urlB) &&
+		strings.TrimSpace(keyA) == strings.TrimSpace(keyB)
+}
+
+// TestVisionRequest 测试 Vision 模型连接与图片识别能力；支持直接复用任意已配置 AI 通道或使用独立覆盖参数。
 type TestVisionRequest struct {
 	ChannelID string              `json:"channel_id,omitempty"`
 	Vision    config.VisionConfig `json:"vision"`
 	OpenAI    config.OpenAIConfig `json:"openai,omitempty"`
 }
 
-// TestVision 测试视觉模型 API 连接（最小 chat completion）。
+// TestVision 测试视觉模型图片识别能力（发送合成验证码图片并校验读取结果）。
 func (h *ConfigHandler) TestVision(c *gin.Context) {
 	var req TestVisionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的请求参数: " + err.Error()})
 		return
 	}
-	mainKey, mainErr := h.resolveProbeSecret(req.OpenAI.APIKey, req.ChannelID, req.OpenAI.BaseURL, "openai")
-	if mainErr != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": mainErr.Error()})
-		return
+	selectedChannelID := strings.TrimSpace(req.Vision.ChannelID)
+	if selectedChannelID == "" {
+		selectedChannelID = strings.TrimSpace(req.ChannelID)
 	}
-	req.OpenAI.APIKey = mainKey
+
+	var storedBase config.OpenAIConfig
+	var runtime config.AgentRuntimeConfig
+	h.mu.RLock()
+	if h.config != nil {
+		runtime = h.config.AgentRuntime
+		switch {
+		case strings.TrimSpace(req.Vision.ChannelID) != "":
+			ch, _, ok := h.config.AI.ResolveChannel(req.Vision.ChannelID)
+			if !ok {
+				h.mu.RUnlock()
+				c.JSON(http.StatusBadRequest, gin.H{"error": "视觉分析所选模型通道不存在，请刷新配置后重新选择"})
+				return
+			}
+			storedBase = ch
+		case strings.TrimSpace(req.ChannelID) != "":
+			ch, _, ok := h.config.AI.ResolveChannel(req.ChannelID)
+			if !ok {
+				h.mu.RUnlock()
+				c.JSON(http.StatusBadRequest, gin.H{"error": "通道已不存在，请刷新配置后重试"})
+				return
+			}
+			storedBase = ch
+		default:
+			storedBase, _, _ = h.config.ResolveAIChannel("")
+		}
+	}
+	h.mu.RUnlock()
+
+	base := storedBase
+	hasOpenAIOverride := strings.TrimSpace(req.OpenAI.Provider) != "" ||
+		strings.TrimSpace(req.OpenAI.BaseURL) != "" ||
+		strings.TrimSpace(req.OpenAI.APIKey) != "" ||
+		strings.TrimSpace(req.OpenAI.Model) != ""
+	if hasOpenAIOverride {
+		mainKey, mainErr := h.resolveProbeSecret(req.OpenAI.APIKey, selectedChannelID, req.OpenAI.BaseURL, "openai")
+		if mainErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": mainErr.Error()})
+			return
+		}
+		req.OpenAI.APIKey = mainKey
+		effProvider := req.OpenAI.Provider
+		if strings.TrimSpace(effProvider) == "" {
+			effProvider = storedBase.Provider
+		}
+		effURL := req.OpenAI.BaseURL
+		if strings.TrimSpace(effURL) == "" {
+			effURL = storedBase.BaseURL
+		}
+		effKey := req.OpenAI.APIKey
+		if strings.TrimSpace(effKey) == "" {
+			effKey = storedBase.APIKey
+		}
+		if !sameChannelHeaderIdentity(effProvider, effURL, effKey, storedBase.Provider, storedBase.BaseURL, storedBase.APIKey) {
+			base.Headers = nil
+		}
+		if strings.TrimSpace(req.OpenAI.Provider) != "" {
+			base.Provider = strings.TrimSpace(req.OpenAI.Provider)
+		}
+		if strings.TrimSpace(req.OpenAI.BaseURL) != "" {
+			base.BaseURL = strings.TrimSpace(req.OpenAI.BaseURL)
+		}
+		if strings.TrimSpace(req.OpenAI.APIKey) != "" {
+			base.APIKey = strings.TrimSpace(req.OpenAI.APIKey)
+		}
+		if strings.TrimSpace(req.OpenAI.Model) != "" {
+			base.Model = strings.TrimSpace(req.OpenAI.Model)
+		}
+	}
+
 	h.mu.RLock()
 	restoreErr := restoreConfigRequestSecrets(&req, h.config)
 	h.mu.RUnlock()
@@ -1959,84 +2084,17 @@ func (h *ConfigHandler) TestVision(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": restoreErr.Error()})
 		return
 	}
-	oa := req.Vision.OpenAICfgEffective(req.OpenAI)
+	oa := req.Vision.OpenAICfgEffective(base)
 	if strings.TrimSpace(oa.APIKey) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "API Key 不能为空（可填写 vision.api_key 或 openai.api_key）"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "API Key 不能为空（可选择已配置密钥的模型通道或填写独立 API 密钥）"})
 		return
 	}
 	if strings.TrimSpace(oa.Model) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "视觉模型不能为空"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "视觉模型不能为空（可填写视觉模型名称或选择已配置模型的通道）"})
 		return
 	}
 
-	baseURL := strings.TrimSuffix(strings.TrimSpace(oa.BaseURL), "/")
-	if baseURL == "" {
-		if strings.EqualFold(strings.TrimSpace(oa.Provider), "claude") {
-			baseURL = "https://api.anthropic.com"
-		} else {
-			baseURL = "https://api.openai.com/v1"
-		}
-	}
-
-	payload := map[string]interface{}{
-		"model": oa.Model,
-		"messages": []map[string]string{
-			{"role": "user", "content": "Hi"},
-		},
-		oa.OutputLimitField(): 5,
-	}
-
-	tmpCfg := &config.OpenAIConfig{
-		Provider: oa.Provider,
-		BaseURL:  baseURL,
-		APIKey:   strings.TrimSpace(oa.APIKey),
-		Model:    oa.Model,
-	}
-	client := openai.NewClient(tmpCfg, nil, h.logger)
-
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
-	defer cancel()
-
-	start := time.Now()
-	var chatResp struct {
-		Model   string `json:"model"`
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	err := client.ChatCompletion(ctx, payload, &chatResp)
-	latency := time.Since(start)
-
-	if err != nil {
-		if apiErr, ok := err.(*openai.APIError); ok {
-			c.JSON(http.StatusOK, gin.H{
-				"success":     false,
-				"error":       fmt.Sprintf("API 返回错误 (HTTP %d): %s", apiErr.StatusCode, apiErr.Body),
-				"status_code": apiErr.StatusCode,
-			})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"error":   "连接失败: " + err.Error(),
-		})
-		return
-	}
-	if len(chatResp.Choices) == 0 {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"error":   "API 响应缺少 choices 字段，请检查 Base URL 与视觉模型名称",
-		})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success":    true,
-		"model":      chatResp.Model,
-		"latency_ms": latency.Milliseconds(),
-	})
+	h.runVisionImageProbe(c, runtime, oa, req.Vision.DetailEffective())
 }
 
 // TestEmbeddingRequest 测试知识库嵌入模型连接；embedding.api_key/base_url 留空时可传 openai 段作回退。
@@ -2614,6 +2672,11 @@ func updateVisionConfig(doc *yaml.Node, cfg config.VisionConfig) {
 	root := doc.Content[0]
 	visionNode := ensureMap(root, "vision")
 	setBoolInMap(visionNode, "enabled", cfg.Enabled)
+	if chID := strings.TrimSpace(cfg.ChannelID); chID != "" {
+		setStringInMap(visionNode, "channel_id", chID)
+	} else {
+		removeKeyFromMap(visionNode, "channel_id")
+	}
 	setStringInMap(visionNode, "api_key", strings.TrimSpace(cfg.APIKey))
 	setStringInMap(visionNode, "base_url", strings.TrimSpace(cfg.BaseURL))
 	setStringInMap(visionNode, "model", strings.TrimSpace(cfg.Model))

@@ -894,13 +894,14 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 				},
 				"VisionConfig": map[string]interface{}{
 					"type":        "object",
-					"description": "视觉分析（analyze_image MCP 工具）；enabled 且 model 非空时注册工具",
+					"description": "视觉分析（analyze_image MCP 工具）；enabled 且有效模型名非空（可由所选通道继承）时注册工具",
 					"properties": map[string]interface{}{
 						"enabled":                     map[string]interface{}{"type": "boolean", "description": "是否启用 analyze_image"},
-						"model":                       map[string]interface{}{"type": "string", "description": "视觉模型名（必填）", "example": "qwen-vl-max"},
-						"api_key":                     map[string]interface{}{"type": "string", "description": "API Key；留空复用 openai.api_key"},
-						"base_url":                    map[string]interface{}{"type": "string", "description": "Base URL；留空复用 openai.base_url"},
-						"provider":                    map[string]interface{}{"type": "string", "description": "提供商；留空复用 openai.provider"},
+						"channel_id":                  map[string]interface{}{"type": "string", "description": "复用的 AI 通道 ID（ai.channels）；留空跟随默认通道"},
+						"model":                       map[string]interface{}{"type": "string", "description": "视觉模型名；留空复用所选通道的 model", "example": "qwen-vl-max"},
+						"api_key":                     map[string]interface{}{"type": "string", "description": "API Key；留空复用所选通道 api_key"},
+						"base_url":                    map[string]interface{}{"type": "string", "description": "Base URL；留空复用所选通道 base_url"},
+						"provider":                    map[string]interface{}{"type": "string", "description": "提供商；留空复用所选通道 provider"},
 						"timeout_seconds":             map[string]interface{}{"type": "integer", "description": "VL 调用超时（秒）"},
 						"max_image_bytes":             map[string]interface{}{"type": "integer", "description": "原始文件大小上限（字节）"},
 						"max_dimension":               map[string]interface{}{"type": "integer", "description": "长边缩放像素"},
@@ -5050,8 +5051,8 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 			"/api/config/test-vision": map[string]interface{}{
 				"post": map[string]interface{}{
 					"tags":        []string{"配置管理"},
-					"summary":     "测试视觉模型连接",
-					"description": "测试 Vision 模型 API 是否可用。vision.api_key/base_url 留空时可传 openai 段作回退。",
+					"summary":     "测试视觉模型连接与识图能力",
+					"description": "发送合成验证码测试图片验证 Vision 模型是否可用且具备图片识别能力。支持通过 vision.channel_id 复用任意已配置 AI 通道。",
 					"operationId": "testVision",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -5061,10 +5062,11 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 									"type":     "object",
 									"required": []string{"vision"},
 									"properties": map[string]interface{}{
-										"vision": map[string]interface{}{"$ref": "#/components/schemas/VisionConfig"},
+										"channel_id": map[string]interface{}{"type": "string", "description": "回退使用的 AI 通道 ID（可选）"},
+										"vision":     map[string]interface{}{"$ref": "#/components/schemas/VisionConfig"},
 										"openai": map[string]interface{}{
 											"type":        "object",
-											"description": "主 LLM 配置（vision 字段留空时用于 API Key/Base URL 回退）",
+											"description": "可选回退 LLM 配置（vision 未显式覆盖时可回退）",
 										},
 									},
 								},

@@ -5,7 +5,7 @@ import { useEffect, useId, useState } from 'react';
 import { Banner, Button, Collapse, Input, Select, Space, Tag, Typography } from '@douyinfe/semi-ui';
 import { api } from '../../../lib/http';
 import { useT } from '../../../lib/i18n';
-import { modelChannelOptions, selectedModelChannelName } from '../../../lib/model-channel';
+import { modelChannelOptions, normalizeModelChannelId, selectedModelChannelName } from '../../../lib/model-channel';
 import { ErrorBanner, KeyValueList, SectionCard, confirmAction, toastSuccess } from '../../../components/ui';
 import { Hint } from './common';
 
@@ -262,8 +262,12 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
     const [saveError, setSaveError] = useState(null);
     const [applyPending, setApplyPending] = useState(false);
     const locked = !canWrite || saving || busy === 'list' || busy === 'delete';
+    const visionChannelId = normalizeModelChannelId(config.vision?.channel_id);
     const deleteHint = channelIds.length <= 1 || legacy ? t('settingsProbe.keepOneChannel')
-        : channelId === defaultId ? t('settingsProbe.changeDefaultFirst') : '';
+        : channelId === defaultId ? t('settingsProbe.changeDefaultFirst')
+            : (visionChannelId && visionChannelId === normalizeModelChannelId(channelId))
+                ? t('settingsProbe.visionChannelInUse', null, '此通道已用于视觉分析，请先在视觉分析中切换其他通道')
+                : '';
     const channelOptions = legacy
         ? [{ value: MAIN_CHANNEL, label: t('settingsProbe.mainChannel', null, '主模型通道') }]
         : modelChannelOptions(Object.entries(channels));

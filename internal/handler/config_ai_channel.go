@@ -49,6 +49,9 @@ func (u AIChannelUpdate) merge(cfg *config.Config) (*config.AIConfig, error) {
 				return nil, fmt.Errorf("此通道已用于模型故障切换，请先将它从 model_failover_channels 中移除")
 			}
 		}
+		if strings.TrimSpace(cfg.Vision.ChannelID) != "" && config.NormalizeAIChannelID(cfg.Vision.ChannelID) == config.NormalizeAIChannelID(id) {
+			return nil, fmt.Errorf("此通道已用于视觉分析，请先在视觉分析中切换其他通道")
+		}
 		delete(ai.Channels, id)
 		return &ai, nil
 	}

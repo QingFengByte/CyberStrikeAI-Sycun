@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useResource } from '../../components/hooks';
 import { api } from '../../lib/http';
+import { resolveEffectiveVision } from '../../lib/model-channel';
 
 export const REASONING_MODES = ['default', 'off', 'on', 'auto'];
 export const REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -48,8 +49,9 @@ export function useModelPreferences(canReadConfig) {
     const activeId = channel || aiData?.default_channel || '';
     const channelConfig = activeId ? aiData?.channels?.[activeId] : fullConfig.data?.openai;
     const overrideBlocked = channelConfig?.reasoning?.allow_client_reasoning === false;
-    const visionModel = String(fullConfig.data?.vision?.model || '').trim();
-    const visionReady = Boolean(fullConfig.data?.vision?.enabled && visionModel);
+    const visionState = resolveEffectiveVision(fullConfig.data);
+    const visionModel = visionState.model;
+    const visionReady = visionState.ready;
     const nativeImageMode = resolveNativeImageMode(
         channelConfig,
         fullConfig.data?.image_input_defaults?.[activeId]

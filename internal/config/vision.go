@@ -2,9 +2,10 @@ package config
 
 import "strings"
 
-// VisionConfig 独立视觉模型与 analyze_image 工具参数；enabled 时注册 MCP 工具 analyze_image。
+// VisionConfig 独立视觉模型与 analyze_image 工具参数；enabled 且有效模型非空时注册 MCP 工具 analyze_image。
 type VisionConfig struct {
 	Enabled                  bool   `yaml:"enabled" json:"enabled"`
+	ChannelID                string `yaml:"channel_id,omitempty" json:"channel_id,omitempty"`
 	APIKey                   string `yaml:"api_key,omitempty" json:"api_key,omitempty"`
 	BaseURL                  string `yaml:"base_url,omitempty" json:"base_url,omitempty"`
 	Model                    string `yaml:"model,omitempty" json:"model,omitempty"`
@@ -71,10 +72,21 @@ func (v VisionConfig) DetailEffective() string {
 	}
 }
 
-// OpenAICfgEffective 合并主 openai 配置与 vision 覆盖项，供 VL ChatModel 使用。
-// vision.api_key / base_url / provider 留空或省略时，沿用 main（openai）对应字段；vision.model 必填（由 Ready 校验）。
-func (v VisionConfig) OpenAICfgEffective(main OpenAIConfig) OpenAIConfig {
-	out := main
+// OpenAICfgEffective 合并所选通道（或默认 openai）配置与 vision 覆盖项，供 VL ChatModel 使用。
+// vision.api_key / base_url / provider / model 留空或省略时，沿用 base 对应字段；
+// 显式覆盖 provider / base_url / api_key 时视为独立接口身份，不继承原通道自定义 Headers 与上下文预算。
+func (v VisionConfig) OpenAICfgEffective(base OpenAIConfig) OpenAIConfig {
+	out := base
+	customIdentity := strings.TrimSpace(v.Provider) != "" || strings.TrimSpace(v.BaseURL) != "" || strings.TrimSpace(v.APIKey) != ""
+	if customIdentity {
+		out.Headers = nil
+		out.ContextWindow = 0
+		out.MaxTotalTokens = 0
+		out.MaxCompletionTokens = 0
+		out.ContextProfile = ""
+	} else {
+		out.Headers = ExpandHeaderMap(base.Headers)
+	}
 	if k := strings.TrimSpace(v.APIKey); k != "" {
 		out.APIKey = k
 	}
@@ -82,16 +94,53 @@ func (v VisionConfig) OpenAICfgEffective(main OpenAIConfig) OpenAIConfig {
 		out.BaseURL = u
 	}
 	if m := strings.TrimSpace(v.Model); m != "" {
+		if m != strings.TrimSpace(base.Model) {
+			out.ContextWindow = 0
+		}
 		out.Model = m
 	}
 	if p := strings.TrimSpace(v.Provider); p != "" {
 		out.Provider = p
 	}
-	out.Reasoning.Mode = "off"
+	out.ImageInput = "enabled"
+	out.Reasoning = OpenAIReasoningConfig{Mode: "off"}
 	return out
 }
 
-// Ready 表示已启用且模型名非空。
+// Ready 表示独立 VisionConfig 自身已启用且显式填写了模型名（不含通道继承；跨通道判定使用 Config.VisionReady）。
 func (v VisionConfig) Ready() bool {
 	return v.Enabled && strings.TrimSpace(v.Model) != ""
+}
+
+// VisionBaseOpenAI 解析视觉分析所复用的基础模型通道配置。
+// 显式指定 vision.channel_id 时必须命中 ai.channels 中对应通道，不静默回退到其他通道；
+// vision.channel_id 留空时跟随默认 AI 通道（或旧版主 openai 配置）。
+func (c *Config) VisionBaseOpenAI() (OpenAIConfig, string, bool) {
+	if c == nil {
+		return OpenAIConfig{}, "", false
+	}
+	if raw := strings.TrimSpace(c.Vision.ChannelID); raw != "" {
+		oa, id, ok := c.AI.ResolveChannel(raw)
+		return oa, id, ok
+	}
+	oa, id, _ := c.ResolveAIChannel("")
+	return oa, id, true
+}
+
+// VisionOpenAIConfig 返回合并通道与覆盖项后的生效视觉模型配置。
+func (c *Config) VisionOpenAIConfig() (OpenAIConfig, bool) {
+	base, _, ok := c.VisionBaseOpenAI()
+	if !ok {
+		return OpenAIConfig{}, false
+	}
+	return c.Vision.OpenAICfgEffective(base), true
+}
+
+// VisionReady 表示视觉分析已启用且能解析出有效的模型名称（来自 vision.model 或复用的通道）。
+func (c *Config) VisionReady() bool {
+	if c == nil || !c.Vision.Enabled {
+		return false
+	}
+	oa, ok := c.VisionOpenAIConfig()
+	return ok && strings.TrimSpace(oa.Model) != ""
 }

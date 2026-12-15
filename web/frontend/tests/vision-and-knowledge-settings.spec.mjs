@@ -190,4 +190,113 @@ test.describe('vision and knowledge frontend configuration', () => {
         await tip.getByRole('button', { name: '去开启视觉模型', exact: true }).click();
         await expect(page).toHaveURL(/#\/settings\?section=models&focus=vision$/);
     });
+
+    test('vision panel can directly reuse a non-default configured model channel such as MiniMax without re-entering URL, key, or model', async ({ page, mockApi }) => {
+        const state = {
+            ai: {
+                default_channel: 'deepseek',
+                channels: {
+                    deepseek: {
+                        name: 'DeepSeek',
+                        provider: 'openai_compatible',
+                        base_url: 'https://api.deepseek.com/v1',
+                        model: 'deepseek-chat',
+                        api_key: '********'
+                    },
+                    minimax: {
+                        name: 'MiniMax',
+                        provider: 'openai_compatible',
+                        base_url: 'https://api.minimaxi.com/v1',
+                        model: 'MiniMax-VL-01',
+                        api_key: '********'
+                    }
+                }
+            },
+            vision: { enabled: true, channel_id: '', model: '', base_url: '', api_key: '' },
+            tools: []
+        };
+
+        mockApi.respond('GET', '/api/config', () => ({ json: state }));
+        mockApi.respond('POST', '/api/config/list-models', ({ body }) => ({
+            json: {
+                success: true,
+                supported: true,
+                models: body.channel_id === 'minimax'
+                    ? ['MiniMax-VL-01', 'MiniMax-M4']
+                    : ['deepseek-chat', 'deepseek-reasoner'],
+                count: 2
+            }
+        }));
+        mockApi.respond('POST', '/api/config/test-vision', { json: {
+            success: true,
+            model: 'MiniMax-VL-01',
+            latency_ms: 142
+        } });
+        mockApi.respond('PUT', '/api/config', ({ body }) => {
+            if (body.vision) {
+                state.vision = { ...state.vision, ...body.vision };
+            }
+            return { json: {} };
+        });
+        mockApi.respond('POST', '/api/config/apply', { json: {} });
+        mockApi.respond('POST', '/api/chat-uploads', { json: { absolutePath: '/tmp/captcha.png' } });
+
+        const main = await visit(page, 'settings?section=models&focus=vision');
+        const vision = main.locator('.settings-vision-panel');
+
+        // Default channel is DeepSeek (deepseek-chat), so inheriting it warns that the text-only model cannot read images.
+        await expect(vision.getByText(/deepseek-chat.*通常不支持图片输入/)).toBeVisible();
+
+        // Switch Vision channel selector from default DeepSeek to the user's configured MiniMax channel.
+        const channelSelect = vision.getByRole('combobox', { name: '复用模型通道', exact: true });
+        await channelSelect.click();
+        await page.getByRole('option', { name: /MiniMax（MiniMax-VL-01）$/ }).click();
+
+        await expect(vision.getByText(/通常不支持图片输入/)).toHaveCount(0);
+        await expect(vision.getByText('已启用 · MiniMax-VL-01', { exact: true })).toBeVisible();
+        await expect(vision.getByLabel('视觉模型', { exact: true })).toHaveAttribute('placeholder', '留空复用通道模型（MiniMax-VL-01）');
+        await expect(vision.getByLabel('API 地址', { exact: true })).toHaveAttribute('placeholder', '留空复用所选通道（https://api.minimaxi.com/v1）');
+
+        // Fetching models now queries the selected MiniMax channel instead of DeepSeek.
+        await vision.getByRole('button', { name: '获取模型列表', exact: true }).click();
+        await expect(vision.getByText('已获取 2 个模型', { exact: true })).toBeVisible();
+        expect(mockApi.calls('POST', '/api/config/list-models').at(-1).body).toMatchObject({
+            channel_id: 'minimax',
+            base_url: 'https://api.minimaxi.com/v1',
+            api_key: '********'
+        });
+
+        // Test and save without typing model, URL, or API key — 100% reusing MiniMax channel.
+        await vision.getByRole('button', { name: '测试视觉模型', exact: true }).click();
+        await expect(vision.getByText('142 毫秒', { exact: true })).toBeVisible();
+        expect(mockApi.calls('POST', '/api/config/test-vision').at(-1).body).toMatchObject({
+            channel_id: 'minimax',
+            vision: { enabled: true, channel_id: 'minimax', model: '', base_url: '', api_key: '' }
+        });
+
+        await vision.getByRole('button', { name: '保存视觉模型', exact: true }).click();
+        await expect(vision.getByRole('button', { name: '保存视觉模型', exact: true })).toBeDisabled();
+        expect(mockApi.calls('PUT', '/api/config').at(-1).body.vision).toMatchObject({
+            enabled: true,
+            channel_id: 'minimax',
+            model: '',
+            base_url: '',
+            api_key: ''
+        });
+
+        // Deleting MiniMax in the top channel panel is guarded while Vision references it.
+        const probePanel = main.locator('.settings-channel-panel');
+        await probePanel.getByRole('combobox', { name: '通道', exact: true }).click();
+        await page.getByRole('option', { name: /\bMiniMax$/ }).click();
+        await expect(probePanel.getByRole('button', { name: '删除通道', exact: true })).toBeDisabled();
+
+        // Basic Settings overview and Chat model popover both reflect the inherited MiniMax-VL-01 model as ready.
+        await page.getByRole('tab', { name: '基本设置' }).click();
+        const overview = main.locator('.cs-section-card').first();
+        await expect(overview.getByRole('cell', { name: /视觉模型.*MiniMax-VL-01/ })).toBeVisible();
+
+        const chatMain = await visit(page, 'chat');
+        await chatMain.locator('.chat-composer-model').click();
+        await expect(page.locator('.chat-reasoning-picker').getByText('辅助识图：MiniMax-VL-01', { exact: true })).toBeVisible();
+    });
 });

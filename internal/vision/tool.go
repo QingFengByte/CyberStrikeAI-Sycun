@@ -13,14 +13,20 @@ import (
 	"go.uber.org/zap"
 )
 
-// RegisterAnalyzeImageTool 在 vision.enabled 且 model 已配置时注册 MCP 工具 analyze_image。
+// RegisterAnalyzeImageTool 在 vision.enabled 且有效视觉模型已配置时注册 MCP 工具 analyze_image。
 func RegisterAnalyzeImageTool(mcpServer *mcp.Server, cfg *config.Config, logger *zap.Logger) {
 	if mcpServer == nil || cfg == nil {
 		return
 	}
-	if !cfg.Vision.Ready() {
+	baseOA, channelID, channelOK := cfg.VisionBaseOpenAI()
+	if !cfg.VisionReady() {
+		mcpServer.UnregisterTool(builtin.ToolAnalyzeImage)
 		if cfg.Vision.Enabled && logger != nil {
-			logger.Warn("vision.enabled 但 vision.model 为空，跳过注册 analyze_image")
+			if !channelOK {
+				logger.Warn("vision.channel_id 指向的模型通道不存在，跳过注册 analyze_image", zap.String("channel_id", cfg.Vision.ChannelID))
+			} else {
+				logger.Warn("vision.enabled 但未解析到有效的视觉模型名称，跳过注册 analyze_image")
+			}
 		}
 		return
 	}
@@ -40,7 +46,8 @@ func RegisterAnalyzeImageTool(mcpServer *mcp.Server, cfg *config.Config, logger 
 		MaxPayloadBytes:          cfg.Vision.MaxPayloadBytesEffective(),
 		SkipPreprocessBelowBytes: cfg.Vision.SkipPreprocessBelowBytesEffective(),
 	}
-	client := NewClient(cfg.Vision, cfg.OpenAI, cfg.AgentRuntime)
+	effOA := cfg.Vision.OpenAICfgEffective(baseOA)
+	client := NewClient(cfg.Vision, baseOA, cfg.AgentRuntime)
 
 	tool := mcp.Tool{
 		Name: builtin.ToolAnalyzeImage,
@@ -89,7 +96,7 @@ func RegisterAnalyzeImageTool(mcpServer *mcp.Server, cfg *config.Config, logger 
 
 	mcpServer.RegisterTool(tool, handler)
 	if logger != nil {
-		logger.Debug("vision: analyze_image 工具已注册", zap.String("model", cfg.Vision.Model))
+		logger.Debug("vision: analyze_image 工具已注册", zap.String("model", effOA.Model), zap.String("channel_id", channelID))
 	}
 }
 

@@ -63,7 +63,7 @@ func runPiSingle(ctx context.Context, cfg *config.Config, ag *agent.Agent, db *d
 	}
 	instruction := ag.SystemInstruction()
 	prompt := project.AppendSystemPromptBlock(instruction, extra)
-	prompt = project.AppendVisionImageAnalysisIfReady(prompt, cfg.Vision.Ready())
+	prompt = project.AppendVisionImageAnalysisIfReady(prompt, cfg.VisionReady())
 	return (&piRun{cfg: cfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: "main", systemPrompt: prompt,
 		systemPromptPrefix: instruction, history: history, roleTools: roleTools, progress: progress, reasoning: intent}).run(ctx, message)
 }
@@ -124,6 +124,7 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 	}
 	instruction, meta := resolveMainOrchestratorInstruction(mode, ma, loaded)
 	prompt := project.AppendSystemPromptBlock(instruction, extra)
+	prompt = project.AppendVisionImageAnalysisIfReady(prompt, cfg.VisionReady())
 	prompt += "\n\nAvailable specialists:\n" + strings.Join(catalog, "\n") + "\nUse task to delegate a concrete objective. Each child receives only the tools permitted for it and this conversation. Verify evidence before reporting completion."
 	if mode == "plan_execute" {
 		prompt += "\nCreate a concrete plan using the available task-board tools or a concise plan in text. Delegate one step at a time to executor using task, examine the result, update the plan, and replan when evidence requires it. Finish with the verified deliverable."
@@ -207,7 +208,7 @@ func runPiMulti(ctx context.Context, cfg *config.Config, ma *config.MultiAgentCo
 		}
 		// A child may narrow its parent's catalog, never expand it.
 		parentNames := main.availableCatalog
-		childPrompt := project.AppendSystemPromptBlock(sub.Instruction, extra) + "\n\nOriginal user task:\n" + message
+		childPrompt := project.AppendVisionImageAnalysisIfReady(project.AppendSystemPromptBlock(sub.Instruction, extra), cfg.VisionReady()) + "\n\nOriginal user task:\n" + message
 		child := &piRun{cfg: cfg, ag: ag, db: db, projectID: projectID, conversationID: conversationID, agentID: id, systemPrompt: childPrompt, systemPromptPrefix: sub.Instruction, roleTools: tools, catalogAllow: parentNames, progress: progress, reasoning: intent, child: true, sessionKey: call.ID, maxTurns: sub.MaxIterations}
 		res, err := child.run(callCtx, task)
 		if res == nil {
