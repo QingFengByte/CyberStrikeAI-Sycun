@@ -1,6 +1,6 @@
 # 全局研究、证据诊断、备份迁移与任务容器
 
-本文档说明 CyberStrikeAI 的全局研究、HTTP 原始证据与重发器、模型诊断、HITL 脚本快照、实例备份恢复及可选任务容器能力。所有能力均基于 Go + Pi 1.8.0、Semi Design、项目 RBAC、HITL、执行回执与深度测评验收机制构建。
+本文档说明 CyberStrikeAI 的全局研究、HTTP 原始证据与重发器、模型诊断、HITL 脚本快照、实例备份恢复及可选任务容器能力。所有能力均基于 Go + Pi 1.10.0、Semi Design、项目 RBAC、HITL、执行回执与深度测评验收机制构建。
 
 ## 功能与入口
 
@@ -17,7 +17,7 @@
 
 ## Pi 原生优先
 
-核对的是项目锁定并安装的 `@earendil-works/pi-coding-agent` / `pi-ai` **1.8.0** 导出 API，不假定其他版本行为。
+核对的是项目锁定并安装的 `@earendil-works/pi-coding-agent` / `pi-ai` **1.10.0** 导出 API，不假定其他版本行为。
 
 - 文件读取、写入、编辑、目录列表、文件查找与 Shell 使用 `createReadTool`、`createWriteTool`、`createEditTool`、`createLsTool`、`createFindTool`、`createGrepTool`、`createBashTool`。保留 CSAI 工具名，复用 Pi 的 schema、编辑逻辑、图片处理、截断和结果格式。
 - operations 委托给宿主；宿主继续执行权限、范围、取消、容器和 IO 校验。禁止 SDK 默认工具绕过主机边界。

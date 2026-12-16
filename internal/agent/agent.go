@@ -192,6 +192,7 @@ type Tool struct {
 type FunctionDefinition struct {
 	OutputSchema map[string]interface{} `json:"-"`
 	Annotations  map[string]bool        `json:"-"`
+	Namespace    string                 `json:"-"`
 	Name         string                 `json:"name"`
 	Description  string                 `json:"description"`
 	Parameters   map[string]interface{} `json:"parameters"`
@@ -396,10 +397,12 @@ func (a *Agent) getAvailableTools(roleTools []string) []Tool {
 					}
 				}
 
+				mcpNamespace, _, _ := strings.Cut(openAIName, "__")
 				tools = append(tools, Tool{
 					Type: "function",
 					Function: FunctionDefinition{
 						OutputSchema: externalTool.OutputSchema, Annotations: externalTool.Annotations,
+						Namespace:   mcpNamespace,
 						Name:        openAIName, // 使用符合OpenAI规范的名称
 						Description: description,
 						Parameters:  convertedSchema,

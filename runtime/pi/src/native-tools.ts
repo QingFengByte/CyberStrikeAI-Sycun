@@ -47,5 +47,14 @@ export function nativeHostTool(host: ToolDefinition, cwd: string): ToolDefinitio
 export function schemaTool(name:string,cwd:string):Partial<ToolDefinition>{
   const tool:any=name==='read_file'?createReadTool(cwd):name==='write_file'?createWriteTool(cwd):name==='edit_file'?createEditTool(cwd):name==='execute'?createBashTool(cwd):name==='ls'?createLsTool(cwd):name==='grep'?createGrepTool(cwd):createFindTool(cwd);
   const parameters=name==='glob'?{...tool.parameters,properties:{...tool.parameters.properties,limit:{...tool.parameters.properties.limit,minimum:1,maximum:1000}}}:tool.parameters;
-  return {description:tool.description,parameters,outputSchema:tool.outputSchema,annotations:tool.annotations};
+  const prepareArguments=name==='edit_file'
+    ? (args:any)=>{
+        const base=typeof tool.prepareArguments==='function'?tool.prepareArguments(args):args;
+        if(base && typeof base==='object' && !base.edits && typeof base.old_text==='string'){
+          return {path:base.path,edits:[{oldText:base.old_text,newText:base.new_text}]};
+        }
+        return base;
+      }
+    : tool.prepareArguments;
+  return {description:tool.description,parameters,outputSchema:tool.outputSchema,annotations:tool.annotations,...(prepareArguments?{prepareArguments}:{})};
 }

@@ -1,4 +1,4 @@
-// Package reasoning resolves provider-neutral reasoning intent and request extensions.
+// Package reasoning resolves provider-neutral reasoning intent and Pi-native model configuration.
 package reasoning
 
 import (
@@ -11,6 +11,25 @@ import (
 type ClientIntent struct {
 	Mode   string
 	Effort string
+}
+
+// NativeConfig describes the Pi-native reasoning configuration resolved for a channel and request.
+type NativeConfig struct {
+	// Thinking is the SDK thinkingLevel ("off", "minimal", "low", "medium", "high", "xhigh", "max").
+	Thinking string
+	// Reasoning controls Pi's Model.reasoning capability flag.
+	// True when thinking is active (Thinking != "off"), or when Mode == "off" requires
+	// Pi to emit an explicit disable parameter on OpenAI-completions compatible protocols.
+	Reasoning bool
+	// OffEffort sets Model.thinkingLevelMap["off"] when an explicit string effort
+	// (such as "none" on supported official OpenAI models) disables reasoning.
+	OffEffort string
+	// ThinkingFormat selects Pi's OpenAICompletionsCompat.thinkingFormat when non-empty.
+	// Empty leaves format auto-detection to Pi (or indicates a non-completions protocol / output_config).
+	ThinkingFormat string
+	// UsesOutputConfig reports whether reasoning is expressed via ExtraFields["output_config"]
+	// rather than Pi's built-in thinkingFormat/reasoning_effort fields.
+	UsesOutputConfig bool
 }
 
 // ThinkingLevel is the SDK-level selection, independent of provider wire fields.
@@ -32,17 +51,69 @@ func ThinkingLevel(oa *config.OpenAIConfig, client *ClientIntent) string {
 	return "off"
 }
 
+// Resolve computes the Pi-native reasoning parameters for an OpenAI-completions or compatible channel.
+// Under mode=auto without an explicit effort, both Thinking="off" and Reasoning=false so Pi omits all
+// reasoning fields and leaves behavior to the server default.
+func Resolve(oa *config.OpenAIConfig, client *ClientIntent) NativeConfig {
+	if oa == nil {
+		return NativeConfig{Thinking: "off"}
+	}
+	sr := &oa.Reasoning
+	mode := effectiveModeForModel(oa, client)
+	wp := resolveWireProfile(oa, sr)
+	if wp == wireOutputConfig {
+		return NativeConfig{Thinking: "off", Reasoning: false, UsesOutputConfig: true}
+	}
+	format := resolveThinkingFormat(oa, sr)
+	thinking := ThinkingLevel(oa, client)
+	if thinking != "off" {
+		return NativeConfig{
+			Thinking:       thinking,
+			Reasoning:      true,
+			ThinkingFormat: format,
+		}
+	}
+	if mode != "off" || wp == wireClaude {
+		return NativeConfig{
+			Thinking:       "off",
+			Reasoning:      false,
+			ThinkingFormat: format,
+		}
+	}
+	if oa.SupportsOpenAIReasoningNone() {
+		return NativeConfig{
+			Thinking:       "off",
+			Reasoning:      true,
+			OffEffort:      "none",
+			ThinkingFormat: format,
+		}
+	}
+	if formatHasExplicitDisable(format, oa.BaseURL) {
+		return NativeConfig{
+			Thinking:       "off",
+			Reasoning:      true,
+			ThinkingFormat: format,
+		}
+	}
+	return NativeConfig{
+		Thinking:       "off",
+		Reasoning:      false,
+		ThinkingFormat: format,
+	}
+}
+
 type wireProfile int
 
 const (
 	wireNone wireProfile = iota
 	wireClaude
-	wireDeepseek
-	wireOpenAI
+	wirePiNative
 	wireOutputConfig
 )
 
-// ProviderExtraFields preserves channel-specific request options for Pi provider calls.
+// ProviderExtraFields preserves admin extra_request_fields (and output_config_effort, which has no
+// Pi thinkingFormat equivalent). Standard reasoning fields (thinking, reasoning_effort, enable_thinking,
+// reasoning, chat_template_kwargs) are generated natively by Pi.
 func ProviderExtraFields(oa *config.OpenAIConfig, client *ClientIntent) map[string]any {
 	if oa == nil {
 		return nil
@@ -53,35 +124,10 @@ func ProviderExtraFields(oa *config.OpenAIConfig, client *ClientIntent) map[stri
 	fields := cloneExtraRequestFields(sr.ExtraRequestFields)
 	if mode == "off" {
 		clearReasoningExtraFields(fields)
-		if resolveWireProfile(oa, sr) == wireDeepseek {
-			if fields == nil {
-				fields = make(map[string]any)
-			}
-			fields["thinking"] = map[string]any{"type": "disabled"}
-		}
-		return openAIReasoningDisabledFields(fields, oa)
-	}
-	if strings.EqualFold(strings.TrimSpace(oa.Provider), "claude") ||
-		strings.EqualFold(strings.TrimSpace(oa.Provider), "anthropic") {
 		return fields
 	}
-	effort := effectiveEffort(sr, client, allowClient)
-	switch resolveWireProfile(oa, sr) {
-	case wireDeepseek:
-		if mode == "auto" || mode == "on" {
-			if fields == nil {
-				fields = make(map[string]any)
-			}
-			fields["thinking"] = map[string]any{"type": "enabled"}
-		}
-		if effort != "" {
-			if fields == nil {
-				fields = make(map[string]any)
-			}
-			fields["reasoning_effort"] = effortStringForAPI(effort)
-		}
-	case wireOutputConfig:
-		e := effort
+	if resolveWireProfile(oa, sr) == wireOutputConfig {
+		e := effectiveEffort(sr, client, allowClient)
 		if mode == "on" && e == "" {
 			e = "high"
 		}
@@ -90,24 +136,6 @@ func ProviderExtraFields(oa *config.OpenAIConfig, client *ClientIntent) map[stri
 				fields = make(map[string]any)
 			}
 			fields["output_config"] = map[string]any{"effort": effortStringForAPI(e)}
-		}
-	default:
-		// Pi's openai-completions provider already sends OpenRouter's nested
-		// `reasoning: { effort }` object when baseUrl targets openrouter.ai.
-		// Injecting top-level `reasoning_effort` alongside `reasoning` causes
-		// OpenRouter to reject the request with HTTP 400.
-		if oa.IsOpenRouterEndpoint() {
-			return fields
-		}
-		e := effort
-		if mode == "on" && e == "" {
-			e = "medium"
-		}
-		if e != "" {
-			if fields == nil {
-				fields = make(map[string]any)
-			}
-			fields["reasoning_effort"] = effortStringForAPI(e)
 		}
 	}
 	return fields
@@ -125,12 +153,18 @@ func cloneExtraRequestFields(fields map[string]interface{}) map[string]any {
 }
 
 func clearReasoningExtraFields(fields map[string]any) {
-	for _, key := range []string{"thinking", "reasoning_effort", "output_config", "reasoning"} {
+	for _, key := range []string{
+		"thinking",
+		"reasoning_effort",
+		"output_config",
+		"reasoning",
+		"enable_thinking",
+		"chat_template_kwargs",
+		"chat_template_args",
+	} {
 		delete(fields, key)
 	}
 }
-
-// claudeSonnet37DefaultBudgetTokens matches Anthropic extended-thinking documentation examples (budget_tokens with max_tokens 16000).
 
 func effectiveMode(sr *config.OpenAIReasoningConfig, client *ClientIntent, allowClient bool) string {
 	server := strings.ToLower(strings.TrimSpace(sr.ModeEffective()))
@@ -174,22 +208,69 @@ func resolveWireProfile(oa *config.OpenAIConfig, sr *config.OpenAIReasoningConfi
 	if strings.EqualFold(provider, "claude") || strings.EqualFold(provider, "anthropic") {
 		return wireClaude
 	}
-	p := strings.ToLower(strings.TrimSpace(sr.ProfileEffective()))
-	switch p {
+	switch strings.ToLower(strings.TrimSpace(sr.ProfileEffective())) {
 	case "output_config", "output_config_effort":
 		return wireOutputConfig
-	case "openai", "openai_compat":
-		return wireOpenAI
-	case "deepseek", "deepseek_compat":
-		return wireDeepseek
-	case "auto", "":
-		if oa.IsDeepSeekEndpointOrModel() {
-			return wireDeepseek
-		}
-		return wireOpenAI
 	default:
-		return wireOpenAI
+		return wirePiNative
 	}
+}
+
+func resolveThinkingFormat(oa *config.OpenAIConfig, sr *config.OpenAIReasoningConfig) string {
+	switch strings.ToLower(strings.TrimSpace(sr.ProfileEffective())) {
+	case "output_config", "output_config_effort":
+		return ""
+	case "deepseek", "deepseek_compat", "ant_ling", "ant-ling":
+		return "deepseek"
+	case "openai", "openai_compat":
+		if oa.IsOpenRouterEndpoint() {
+			return "openrouter"
+		}
+		return "openai"
+	case "qwen", "qwen_compat":
+		return "qwen"
+	case "qwen_chat_template", "qwen-chat-template":
+		return "qwen-chat-template"
+	case "chat_template", "chat-template":
+		return "chat-template"
+	case "zai", "zai_compat":
+		return "zai"
+	case "openrouter", "openrouter_compat":
+		return "openrouter"
+	case "together", "together_compat":
+		return "together"
+	case "string_thinking", "string-thinking":
+		return "string-thinking"
+	case "baseten", "baseten_compat":
+		return "baseten"
+	case "auto", "":
+		if oa.IsOpenRouterEndpoint() {
+			return "openrouter"
+		}
+		if oa.IsDeepSeekEndpointOrModel() {
+			return "deepseek"
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
+func formatHasExplicitDisable(format, baseURL string) bool {
+	switch format {
+	case "deepseek", "qwen", "qwen-chat-template", "zai", "openrouter", "together", "string-thinking":
+		return true
+	case "openai", "chat-template", "baseten":
+		return false
+	}
+	u := strings.ToLower(strings.TrimSpace(baseURL))
+	return strings.Contains(u, "deepseek") ||
+		strings.Contains(u, "api.ant-ling.com") ||
+		strings.Contains(u, "api.z.ai") ||
+		strings.Contains(u, "open.bigmodel.cn") ||
+		strings.Contains(u, "openrouter.ai") ||
+		strings.Contains(u, "api.together.ai") ||
+		strings.Contains(u, "api.together.xyz")
 }
 
 func effortStringForAPI(e string) string {

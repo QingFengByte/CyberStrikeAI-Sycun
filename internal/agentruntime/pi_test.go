@@ -22,7 +22,7 @@ func fixtureWorker(t *testing.T, body string) Pi {
 	path := filepath.Join(t.TempDir(), "worker.cjs")
 	script := `const readline=require('node:readline');
 const send=x=>process.stdout.write(JSON.stringify(x)+'\n');
-send({type:'ready',version:1,sdkVersion:'1.8.0'});
+send({type:'ready',version:1,sdkVersion:'1.10.0'});
 const input=readline.createInterface({input:process.stdin});
 ` + body
 	if err = os.WriteFile(path, []byte(script), 0o600); err != nil {

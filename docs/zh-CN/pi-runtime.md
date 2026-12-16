@@ -1,6 +1,6 @@
 # Pi 原生运行时
 
-CyberStrikeAI 仅使用 Pi 1.8.0（`@earendil-works/pi-coding-agent`、`pi-ai`），Go 保留业务、权限、工具执行和证据管理。个人主仓库为 [Sycun/CyberStrikeAI](https://github.com/Sycun/CyberStrikeAI)。
+CyberStrikeAI 仅使用 Pi 1.10.0（`@earendil-works/pi-coding-agent`、`pi-ai`），Go 保留业务、权限、工具执行和证据管理。个人主仓库为 [Sycun/CyberStrikeAI](https://github.com/Sycun/CyberStrikeAI)。
 
 维护时优先使用当前锁定版本的 Pi SDK 公共接口。只有需要项目权限、业务记录或兼容行为时，才在宿主或 Worker 增加逻辑。
 
@@ -31,7 +31,7 @@ agent_runtime:
 
 针对部分 Chat Completions 网关省略 `finish_reason` 的情况，Worker 在已经收到文本且 SSE 明确发送 `[DONE]` 时补充文本结束事件，避免 Pi 将其误报为 `Stream ended without finish_reason`。补充事件带有 `_cyberstrike_compat: done_without_finish_reason` 标记，便于在模型诊断记录中区分。连接直接关闭、空响应、仅思考、拒答、工具调用或错误事件不会据此补全；原有 `length`、`content_filter` 等结束原因保持不变。若仍报错，需要检查实际流式响应是否完整，仅验证非流式 API 可用不足以排除断流。
 
-非 OpenAI 官方渠道的 Chat Completions 请求使用 `system` 发送系统指令，避免启用思考后被 Pi 自动改成部分兼容接口不支持的 `developer` 角色。思考参数保持原有配置；主模型、备用模型及后台生成使用同一兼容设置。OpenAI 官方渠道和 Responses／Anthropic 原生协议保留 SDK 的角色处理。
+非 OpenAI 官方渠道的 Chat Completions 请求使用 `system` 发送系统指令，避免启用思考后被 Pi 自动改成部分兼容接口不支持的 `developer` 角色。推理控制参数由 Pi 原生按协议与 `compat.thinkingFormat`（如 `deepseek`、`openai`、`qwen`、`qwen-chat-template`、`chat-template`、`zai`、`openrouter`、`together`、`string-thinking`；`output_config_effort` 继续经 `extra_request_fields` 下发 `output_config`）以及 `thinkingLevelMap`（保留 `xhigh`/`max` 原样下发，已知支持 `none` 的官方 OpenAI 模型在关闭时映射 `off -> none`）统一生成，Go 不再重复双写 `thinking` 或 `reasoning_effort`；`mode: auto` 且未配置 `effort` 时不附加推理参数，沿用服务端默认行为。主模型、备用模型及后台生成共用同一套映射。OpenAI 官方渠道和 Responses／Anthropic 原生协议保留 SDK 的角色与推理处理。外部 MCP 工具在传入 Pi 时携带服务器 `namespace`，供 `codemode`（`api()` 与延迟工具命名空间清单）及 `tool_search` 原生分组。
 
 新服务会在接受请求前补建缺失的匹配 Worker 并检查启动握手，因此首次从 Eino 升级时，即使旧更新器只编译 Go，也能准备运行组件。补建需要 Node.js >=22.19、npm 和锁定的 npm 依赖下载渠道；失败会阻止启动并提示修复方法。已有匹配构建包时不再安装依赖。
 

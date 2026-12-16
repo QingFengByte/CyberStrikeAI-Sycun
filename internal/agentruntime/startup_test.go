@@ -28,7 +28,7 @@ func TestStartupPreparesWorkerAfterGoOnlyUpgrade(t *testing.T) {
 		"package.json":      `{"name":"startup-fixture","version":"1.0.0","scripts":{"build":"node -e \"require('fs').mkdirSync('dist');require('fs').copyFileSync('src/worker.js','dist/worker.js')\""}}`,
 		"package-lock.json": `{"name":"startup-fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"startup-fixture","version":"1.0.0"}}}`,
 		"tsconfig.json":     `{}`,
-		"src/worker.js":     `console.log(JSON.stringify({type:'ready',version:1,sdkVersion:'1.8.0'}));process.stdin.resume();`,
+		"src/worker.js":     `console.log(JSON.stringify({type:'ready',version:1,sdkVersion:'1.10.0'}));process.stdin.resume();`,
 	}
 	for path, body := range files {
 		if err := os.WriteFile(filepath.Join(root, path), []byte(body), 0o600); err != nil {

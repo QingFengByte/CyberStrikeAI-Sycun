@@ -5,7 +5,7 @@
 #
 # Targets:
 #   - slim (default): Lightweight Debian Bookworm runtime with Go server,
-#                     Node.js 22 (Pi 1.8.0 worker), Python venv & core net tools.
+#                     Node.js 22 (Pi 1.10.0 worker), Python venv & core net tools.
 #   - kali:           Full security assessment image based on Kali Linux with
 #                     pre-installed offensive CLI tools (nmap, sqlmap, nuclei,
 #                     ffuf, gobuster, subfinder, httpx-toolkit, hydra, etc.).
@@ -21,7 +21,7 @@ ARG SLIM_BASE_IMAGE=debian:bookworm-slim
 ARG KALI_BASE_IMAGE=kalilinux/kali-rolling
 
 # ------------------------------------------------------------------------------
-# Stage 1: Node.js 22 runtime provider (>= 22.19 required by Pi 1.8.0)
+# Stage 1: Node.js 22 runtime provider (>= 22.19 required by Pi 1.10.0)
 # ------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS node-runtime
 

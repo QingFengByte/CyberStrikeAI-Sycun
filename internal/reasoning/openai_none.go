@@ -24,13 +24,3 @@ func effectiveModeForModel(oa *config.OpenAIConfig, client *ClientIntent) string
 	}
 	return mode
 }
-
-func openAIReasoningDisabledFields(fields map[string]any, oa *config.OpenAIConfig) map[string]any {
-	if oa.SupportsOpenAIReasoningNone() {
-		if fields == nil {
-			fields = make(map[string]any)
-		}
-		fields["reasoning_effort"] = "none"
-	}
-	return fields
-}

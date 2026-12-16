@@ -9,7 +9,7 @@ import (
 const ProtocolVersion = 1
 
 // PiSDKVersion is the pinned Pi SDK version the worker must report as ready.
-const PiSDKVersion = "1.8.0"
+const PiSDKVersion = "1.10.0"
 
 type Model struct {
 	Provider        string            `json:"provider"`
@@ -21,9 +21,11 @@ type Model struct {
 	ContextWindow   int               `json:"contextWindow"`
 	MaxTokens       int               `json:"maxTokens"`
 	Temperature     *float64          `json:"temperature,omitempty"`
-	ImageInput      *bool             `json:"imageInput,omitempty"`
-	Thinking        string            `json:"thinking,omitempty"`
-	ExtraFields     map[string]any    `json:"extraFields,omitempty"`
+	ImageInput       *bool             `json:"imageInput,omitempty"`
+	Reasoning        *bool             `json:"reasoning,omitempty"`
+	Thinking         string            `json:"thinking,omitempty"`
+	ThinkingLevelMap map[string]any    `json:"thinkingLevelMap,omitempty"`
+	ExtraFields      map[string]any    `json:"extraFields,omitempty"`
 	Compat          map[string]any    `json:"compat,omitempty"`
 	InputBudget     int               `json:"inputBudget,omitempty"`
 	CompactToolJSON bool              `json:"compactToolJSON,omitempty"`

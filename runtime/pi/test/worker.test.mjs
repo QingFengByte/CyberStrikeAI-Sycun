@@ -373,7 +373,6 @@ test("economy compacts persisted tool JSON while preserving reasoning and origin
   req.tools.push(...Array.from({ length: 30 }, (_, i) => ({ name: "old_unused_" + i, description: "Unused fixture operation", parameters: { type: "object", properties: {} } })));
   req.model.thinking = "high";
   req.model.compat = { thinkingFormat: "deepseek", requiresReasoningContentOnAssistantMessages: true };
-  req.model.extraFields = { thinking: { type: "enabled" }, reasoning_effort: "high" };
   const first = await invoke(t, req, (r, send) => {
     if (r.type === "tool_call") send({ type: "tool_result", id: r.call.id, result: { content: raw } });
   });
@@ -388,6 +387,7 @@ test("economy compacts persisted tool JSON while preserving reasoning and origin
   assert.deepEqual(body.tools.map(t => t.function.name).sort(), ["echo", "tool_search"]);
   assert.equal(body.messages.find(m => m.role === "tool").content, '{"id":9007199254740993,"evidence":"keep  spaces\\n"}');
   assert.ok(body.messages.some(m => m.reasoning_content === "inspect fixture"));
+  assert.deepEqual(body.thinking, { type: "enabled" });
   assert.equal(body.reasoning_effort, "high");
   assert.equal(resumed.result.history.find(m => m.role === "tool").content, raw);
   const entries = (await readFile(first.result.sessionFile, "utf8")).trim().split("\n").map(line => JSON.parse(line));
@@ -1153,4 +1153,47 @@ test("structured delta.refusal is surfaced for stop and content_filter completio
   assert.equal(filterRun.result.status, "failed");
   assert.match(filterRun.result.error, /content_filter/);
   assert.match(filterRun.result.error, /Blocked by safety policy/);
+});
+
+test("Pi native reasoning supports off->none mapping, imported reasoning_content replay, and primary model identity in router", { timeout: 30000 }, async t => {
+  const fixture = await startFixture(t, (_body, res) => sse(res, { role: "assistant", content: "native ok" }, "stop"));
+  const backup = await startFixture(t, (_body, res) => sse(res, { role: "assistant", content: "backup ok" }, "stop"));
+  const req = {
+    ...request(fixture.url),
+    tools: [],
+    history: [
+      { role: "user", content: "prior question" },
+      {
+        role: "assistant",
+        content: "",
+        reasoning_content: "imported reasoning trace",
+        tool_calls: [{ id: "tc-1", type: "function", function: { name: "echo", arguments: '{"text":"a"}' } }],
+      },
+      { role: "tool", tool_call_id: "tc-1", tool_name: "echo", content: "a" },
+      { role: "assistant", content: "prior answer" },
+    ],
+    model: {
+      provider: "openai",
+      id: "gpt-5.6-sol",
+      baseUrl: fixture.url,
+      apiKey: "test-key",
+      contextWindow: 32000,
+      maxTokens: 1024,
+      reasoning: true,
+      thinking: "off",
+      thinkingLevelMap: { off: "none" },
+    },
+    fallbackModels: [
+      { provider: "openai", id: "backup-model", baseUrl: backup.url, apiKey: "test-key", contextWindow: 32000, maxTokens: 1024, reasoning: false, thinking: "off" },
+    ],
+  };
+
+  const { result } = await invoke(t, req);
+  assert.equal(result.status, "completed", result.error);
+  const body = fixture.requests[0];
+  assert.equal(body.reasoning_effort, "none");
+  const systemText = body.messages.filter(m => m.role === "system" || m.role === "developer").map(m => m.content).join("\n");
+  assert.ok(systemText.includes("gpt-5.6-sol"), `expected primary model ID in system prompt <model> section, got: ${systemText}`);
+  assert.ok(!systemText.includes("CyberStrikeAI channels"));
+  assert.ok(body.messages.some(m => m.role === "assistant" && m.reasoning_content === "imported reasoning trace"));
 });

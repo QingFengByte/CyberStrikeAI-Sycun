@@ -8,7 +8,6 @@ import (
 )
 
 func piModelConfig(oa config.OpenAIConfig, intent *reasoning.ClientIntent, conversationID string) agentruntime.Model {
-	thinking := reasoning.ThinkingLevel(&oa, intent)
 	api := "openai-completions"
 	provider := strings.ToLower(strings.TrimSpace(oa.Provider))
 	nativeVendor := true
@@ -39,6 +38,20 @@ func piModelConfig(oa config.OpenAIConfig, intent *reasoning.ClientIntent, conve
 			base = piDefaultBaseURL(api)
 		}
 	}
+	endpoint := oa
+	endpoint.BaseURL = base
+
+	rc := reasoning.Resolve(&endpoint, intent)
+	thinking := rc.Thinking
+	reasoningEnabled := rc.Reasoning
+	var thinkingLevelMap map[string]any
+	if api != "openai-completions" {
+		thinking = reasoning.ThinkingLevel(&endpoint, intent)
+		reasoningEnabled = thinking != "off"
+	} else if rc.OffEffort != "" {
+		thinkingLevelMap = map[string]any{"off": rc.OffEffort}
+	}
+
 	headers := map[string]string{}
 	for key, value := range oa.Headers {
 		if strings.Contains(value, "%session_id%") && conversationID == "" {
@@ -51,7 +64,7 @@ func piModelConfig(oa config.OpenAIConfig, intent *reasoning.ClientIntent, conve
 	if window <= 0 {
 		window = budget + oa.MaxCompletionTokensEffective()
 	}
-	extra := reasoning.ProviderExtraFields(&oa, intent)
+	extra := reasoning.ProviderExtraFields(&endpoint, intent)
 	if api == "openai-responses" || nativeVendor {
 		extra = oa.Reasoning.ExtraRequestFields
 	}
@@ -66,23 +79,46 @@ func piModelConfig(oa config.OpenAIConfig, intent *reasoning.ClientIntent, conve
 	if api == "openai-completions" {
 		// Pi's custom provider defaults unknown endpoints to developer messages
 		// when thinking is enabled. Compatible APIs may only accept system.
-		endpoint := oa
-		endpoint.BaseURL = base
 		if !endpoint.UsesOfficialOpenAIReasoning() {
 			compat["supportsDeveloperRole"] = false
 		}
+		if !nativeVendor && oa.IsLocalContextProfile() {
+			compat["maxTokensField"] = "max_tokens"
+			compat["supportsStore"] = false
+		}
+		if rc.UsesOutputConfig {
+			compat["supportsReasoningEffort"] = false
+		} else if rc.ThinkingFormat != "" {
+			compat["thinkingFormat"] = rc.ThinkingFormat
+			switch rc.ThinkingFormat {
+			case "deepseek":
+				compat["requiresReasoningContentOnAssistantMessages"] = true
+				compat["maxTokensField"] = "max_tokens"
+			case "openai", "qwen":
+				compat["supportsReasoningEffort"] = true
+			case "zai":
+				compat["maxTokensField"] = "max_tokens"
+			}
+		}
 	}
-	if !nativeVendor && oa.IsLocalContextProfile() {
-		compat["maxTokensField"] = "max_tokens"
-		compat["supportsStore"] = false
+	return agentruntime.Model{
+		Provider:         provider,
+		API:              api,
+		ID:               oa.Model,
+		BaseURL:          base,
+		APIKey:           oa.APIKey,
+		Headers:          headers,
+		ContextWindow:    window,
+		InputBudget:      budget,
+		MaxTokens:        oa.MaxCompletionTokensEffective(),
+		ImageInput:       oa.ImageInputCapability(),
+		Reasoning:        &reasoningEnabled,
+		Thinking:         thinking,
+		ThinkingLevelMap: thinkingLevelMap,
+		ExtraFields:      extra,
+		Compat:           compat,
+		CompactToolJSON:  oa.IsEconomyContextProfile(),
 	}
-	profile := oa.Reasoning.ProfileEffective()
-	if api == "openai-completions" && (profile == "deepseek" || profile == "deepseek_compat" || (profile == "auto" && oa.IsDeepSeekEndpointOrModel())) {
-		compat["thinkingFormat"] = "deepseek"
-		compat["requiresReasoningContentOnAssistantMessages"] = true
-		compat["maxTokensField"] = "max_tokens"
-	}
-	return agentruntime.Model{Provider: provider, API: api, ID: oa.Model, BaseURL: base, APIKey: oa.APIKey, Headers: headers, ContextWindow: window, InputBudget: budget, MaxTokens: oa.MaxCompletionTokensEffective(), ImageInput: oa.ImageInputCapability(), Thinking: thinking, ExtraFields: extra, Compat: compat, CompactToolJSON: oa.IsEconomyContextProfile()}
 }
 
 // piDefaultBaseURL mirrors the SDK's own provider endpoints. Azure is per-resource,

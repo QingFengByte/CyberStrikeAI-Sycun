@@ -191,7 +191,7 @@ type AgentTuningConfig struct {
 	CodemodeEnable bool `yaml:"codemode_enable" json:"codemode_enable"`
 	// CodemodeMode selects the codemode loadout presentation: "" / "on" (default) / "only".
 	CodemodeMode string `yaml:"codemode_mode,omitempty" json:"codemode_mode,omitempty"`
-	// CodemodeInlineBudget caps estimated tokens of tool declarations in the codemode description; positive values pass through.
+	// CodemodeInlineBudget caps estimated tokens of tool declarations inlined in the codemode section; 0 uses Pi 1.10's default (0 = no inline declarations, look up via api()).
 	CodemodeInlineBudget int `yaml:"codemode_inline_budget,omitempty" json:"codemode_inline_budget,omitempty"`
 	// Plantask adds TaskCreate/Get/Update/List (file-backed under skills dir); requires skills and its configured directory.
 	PlantaskEnable bool `yaml:"plantask_enable,omitempty" json:"plantask_enable,omitempty"`
@@ -999,13 +999,13 @@ func (c *Config) NormalizeAIProviderProfiles() {
 // OpenAIReasoningConfig 全局默认与网关 profile（对话页可通过 ChatRequest.reasoning 覆盖，受 AllowClientReasoning 约束）。
 type OpenAIReasoningConfig struct {
 	// Mode: auto（默认）| on | off | default（与 auto 相同）。
-	// off 对已知支持 none 的官方 OpenAI 模型发送 reasoning_effort=none；DeepSeek profile 发送 thinking.type=disabled；其他服务保持省略推理字段。
+	// auto 且未配置 effort 时不附加任何推理字段（沿用服务端默认）；off 按 Pi 原生格式显式关闭（DeepSeek/Qwen/Z.ai/OpenRouter 等，已知支持 none 的官方 OpenAI 模型发送 reasoning_effort=none），其余服务保持省略推理字段。
 	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
 	// Effort: minimal | low | medium | high | max | xhigh；已知支持 none 的官方 OpenAI 模型另接受 none（等同关闭）。空表示不单独指定强度。
 	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
 	// AllowClientReasoning 为 false 时忽略请求体 reasoning；nil 或未设置等同于 true。
 	AllowClientReasoning *bool `yaml:"allow_client_reasoning,omitempty" json:"allow_client_reasoning,omitempty"`
-	// Profile: auto | deepseek_compat | openai_compat | output_config_effort
+	// Profile: auto | deepseek_compat | openai_compat | qwen_compat | qwen_chat_template | chat_template | zai_compat | openrouter | together | string_thinking | output_config_effort
 	Profile string `yaml:"profile,omitempty" json:"profile,omitempty"`
 	// ExtraRequestFields 合并进 Chat Completions 根 JSON（管理员用；与自动字段同名时后者覆盖）。
 	// Mode=off 时移除其中的推理控制字段，保留其他扩展字段，再按提供商与已知模型能力补充显式关闭参数。

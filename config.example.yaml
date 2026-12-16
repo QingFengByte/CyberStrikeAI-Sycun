@@ -158,12 +158,12 @@ ai:
       # 空 headers 与未配置等价；所有自定义头值在设置接口中均按敏感值脱敏。
       context_window: 0 # 0=未知；保存通道时按服务元数据自动检测
       context_profile: auto # 默认自动优化；识别本地服务后保存为 local_auto；custom 可使用手动运行时参数
-      # Pi 路径模型推理：DeepSeek/OpenAI 为 thinking / reasoning_effort；Claude 4.6+ 为 adaptive + output_config.effort（仅显式配置 effort 时下发）；3.7 为 enabled+budget_tokens:10000（文档示例），effort 不映射，自定义预算用 extra_request_fields
+      # Pi 原生模型推理：由 Pi 按协议与 thinkingFormat 生成推理控制字段（如 DeepSeek/Z.ai 的 thinking、Qwen 的 enable_thinking、OpenRouter 的 reasoning.effort、OpenAI 的 reasoning_effort）；Claude 4.6+ 为 adaptive + output_config.effort
       reasoning:
-        mode: on # auto | on | off；off：OpenAI/Claude 不附加推理字段，DeepSeek 发送 thinking.type=disabled（其默认开启思考）
+        mode: on # auto | on | off；auto（且 effort 为空）：不附加推理参数，沿用服务端默认；off：DeepSeek/Qwen/Z.ai/OpenRouter 等按格式显式关闭，已知支持 none 的官方 OpenAI 模型发送 reasoning_effort=none，其余省略推理字段
         effort: high # minimal | low | medium | high | max | xhigh（最高档：OpenAI 常用 xhigh，部分网关用 max，原样下发）；空表示不指定
         allow_client_reasoning: true # false 时忽略对话请求体 reasoning，仅以下方为准
-        profile: openai_compat # auto | deepseek_compat | openai_compat | output_config_effort
+        profile: openai_compat # auto | deepseek_compat | openai_compat | qwen_compat | qwen_chat_template | chat_template | zai_compat | openrouter | together | string_thinking | output_config_effort
         # extra_request_fields: {} # 可选：管理员自定义根级 JSON 片段（高级）
         # 仅当 Chat Completions 网关明确拒绝 store 字段时，设置 {store: null} 省略该字段。
         # 未配置时保留 Pi 默认行为；store: false/true 仍原样发送。
@@ -408,7 +408,7 @@ multi_agent:
     tool_search_include_builtins: true # true：后端内置工具始终常驻，绕过 tool_search
     codemode_enable: false # true：启用 Pi 原生 QuickJS-WASI codemode 沙箱，模型可用一段 JS 批量编排/过滤多步工具调用
     codemode_mode: on # codemode 工具面板形态：留空/on（默认，常规工具并存）或 only（脚本优先）；其他值拒绝加载
-    codemode_inline_budget: 0 # >0 时限制 codemode 描述中内联工具声明的估算 token 预算；0 用 Pi 默认
+    codemode_inline_budget: 0 # 0 使用 Pi 1.10 默认（不在 codemode 工具描述中内联声明，改由 codemode 提示段列举并通过 api() 按需查询）；>0 时按估算 token 预算内联工具声明（例如 3000）
     plantask_enable: true
     plantask_rel_dir: .pi/plantask
     reduction_enable: true

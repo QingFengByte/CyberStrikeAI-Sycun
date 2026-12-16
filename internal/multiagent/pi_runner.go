@@ -286,7 +286,7 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 			continue
 		}
 		allowed[d.Function.Name] = true
-		tools = append(tools, agentruntime.Tool{Name: d.Function.Name, Description: d.Function.Description, Parameters: d.Function.Parameters, OutputSchema: d.Function.OutputSchema, Annotations: d.Function.Annotations})
+		tools = append(tools, agentruntime.Tool{Name: d.Function.Name, Description: d.Function.Description, Parameters: d.Function.Parameters, OutputSchema: d.Function.OutputSchema, Annotations: d.Function.Annotations, Namespace: d.Function.Namespace})
 	}
 	for _, t := range localDefs {
 		if r.catalogAllow != nil && !r.catalogAllow[t.Name] {

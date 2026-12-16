@@ -45,7 +45,7 @@ CyberStrikeAI provides a multi-stage `Dockerfile` and `docker-compose.yml` with 
 
 | Flavor | Prebuilt Tag / Build Target | Runtime Contents | Best For |
 | --- | --- | --- | --- |
-| **Slim (default)** | `ghcr.io/sycun/cyberstrikeai:latest` (`--target slim`) | Debian Bookworm Slim + Go server + Node.js 22 (Pi 1.8.0) + Python `venv` + `nmap` / `curl` / `dig` / `nc` / `git` | Fast startup, compact footprint, external MCP servers or Python/HTTP assessments |
+| **Slim (default)** | `ghcr.io/sycun/cyberstrikeai:latest` (`--target slim`) | Debian Bookworm Slim + Go server + Node.js 22 (Pi 1.10.0) + Python `venv` + `nmap` / `curl` / `dig` / `nc` / `git` | Fast startup, compact footprint, external MCP servers or Python/HTTP assessments |
 | **Kali Full Tooling** | `ghcr.io/sycun/cyberstrikeai:kali` (`--target kali`) | Kali Rolling + platform runtime + preinstalled offensive CLI tools (`nmap`, `sqlmap`, `nuclei`, `ffuf`, `gobuster`, `subfinder`, `httpx-toolkit`, `hydra`, `nikto`, `whatweb`, `radare2`, etc.) | Turnkey containerized security testing environment |
 
 ### 1. Start with Docker Compose

@@ -60,7 +60,7 @@ https://127.0.0.1:8080/
 
 | 镜像档位 | 预构建镜像标签 / 构建 target | 基础环境与预装范围 | 适用场景 |
 | --- | --- | --- | --- |
-| **标准轻量版（默认）** | `ghcr.io/sycun/cyberstrikeai:latest`（`--target slim`） | Debian Bookworm Slim + Go 服务 + Node.js 22（Pi 1.8.0）+ Python `venv` + `nmap` / `curl` / `dig` / `nc` / `git` | 体积小、启动快；通过外部 MCP 接入工具或仅用内置/Python 工具 |
+| **标准轻量版（默认）** | `ghcr.io/sycun/cyberstrikeai:latest`（`--target slim`） | Debian Bookworm Slim + Go 服务 + Node.js 22（Pi 1.10.0）+ Python `venv` + `nmap` / `curl` / `dig` / `nc` / `git` | 体积小、启动快；通过外部 MCP 接入工具或仅用内置/Python 工具 |
 | **Kali 工具增强版** | `ghcr.io/sycun/cyberstrikeai:kali`（`--target kali`） | Kali Rolling + 上述平台运行时 + 常见渗透测试 CLI（`nmap`、`sqlmap`、`nuclei`、`ffuf`、`gobuster`、`subfinder`、`httpx-toolkit`、`hydra`、`nikto`、`whatweb`、`radare2` 等） | 开箱即用的容器化安全测试执行环境 |
 
 ### 1. 使用 Docker Compose 启动

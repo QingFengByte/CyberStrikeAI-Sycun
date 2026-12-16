@@ -22,7 +22,8 @@ interface ModelConfig {
   api?: "openai-completions" | "openai-responses" | "anthropic-messages" | "google-generative-ai" | "google-vertex"
     | "bedrock-converse-stream" | "mistral-conversations" | "azure-openai-responses";
   id: string; baseUrl: string; apiKey: string; headers?: Record<string, string>;
-  contextWindow: number; maxTokens: number; temperature?: number; thinking?: string;
+  contextWindow: number; maxTokens: number; temperature?: number; reasoning?: boolean; thinking?: string;
+  thinkingLevelMap?: Record<string, string | null>;
   imageInput?: boolean;
   extraFields?: Record<string, unknown>;
   compat?: Record<string, unknown>; inputBudget?: number;
@@ -136,7 +137,13 @@ function importHistory(manager: SessionManager, history: Record<string, any>[], 
     if (message.role === "user") manager.appendMessage({ role: "user", content: message.content ?? "", timestamp });
     else if (message.role === "assistant") {
       const content: any[] = [];
-      if (message.reasoning_content && model.api !== "anthropic-messages") content.push({ type: "thinking", thinking: message.reasoning_content });
+      if (message.reasoning_content && model.api !== "anthropic-messages") {
+        content.push({
+          type: "thinking",
+          thinking: message.reasoning_content,
+          ...((model.api ?? "openai-completions") === "openai-completions" ? { thinkingSignature: "reasoning_content" } : {}),
+        });
+      }
       if (typeof message.content === "string" && message.content) content.push({ type: "text", text: message.content });
       for (const call of message.tool_calls ?? []) {
         if (!replies.has(call.id)) continue; // An incomplete legacy call is never replayed.
@@ -318,16 +325,27 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
       const catalogModel = matchingModels.find(model => model.api === api) ??
         matchingModels.find(model => api === "openai-completions" && model.api === "openai-responses");
       const imageInput = config.imageInput ?? catalogModel?.input.includes("image") ?? false;
-      const isOpenRouter = config.provider?.trim().toLowerCase() === "openrouter" ||
-        (() => { try { const h = new URL(config.baseUrl).hostname.toLowerCase(); return h === "openrouter.ai" || h.endsWith(".openrouter.ai"); } catch { return false; } })();
-      const thinkingLevelMap = catalogModel?.thinkingLevelMap ??
-        (api === "openai-completions" && isOpenRouter ? { xhigh: "xhigh", max: "max" } : undefined);
+      const reasoning = typeof config.reasoning === "boolean"
+        ? config.reasoning
+        : (config.thinking !== "off" && !!config.thinking);
+      const passthroughLevels = api === "openai-completions"
+        ? { xhigh: "xhigh", max: "max" }
+        : ((api === "openai-responses" || api === "azure-openai-responses") && !catalogModel?.thinkingLevelMap
+          ? { xhigh: "xhigh", max: "max" }
+          : undefined);
+      const thinkingLevelMap = config.thinkingLevelMap || passthroughLevels || catalogModel?.thinkingLevelMap
+        ? {
+            ...(api === "openai-completions" ? {} : (catalogModel?.thinkingLevelMap ?? {})),
+            ...(passthroughLevels ?? {}),
+            ...(config.thinkingLevelMap ?? {}),
+          }
+        : undefined;
       runtime.registerProvider(provider, {
       api, baseUrl: config.baseUrl, headers: config.headers,
-      models: [{ id: config.id, name: config.id, api, reasoning: config.thinking !== "off" && !!config.thinking,
+      models: [{ id: config.id, name: config.id, api, reasoning,
         ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
         input: imageInput ? ["text", "image"] : ["text"], contextWindow: config.contextWindow || 128000, maxTokens: config.maxTokens || 16384, compat: config.compat,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+        cost: catalogModel?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
       });
       await runtime.setRuntimeApiKey(provider, config.apiKey || "local-no-key");
       const registered = runtime.getModel(provider, config.id);
@@ -399,7 +417,7 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
     };
     let model = physical[0];
     if (physical.length > 1) {
-      runtime.registerVirtualModel({ provider: "cyberstrike-router", id: "auto", name: "CyberStrikeAI channels",
+      runtime.registerVirtualModel({ provider: "cyberstrike-router", id: "auto", name: model.name || model.id,
         contextWindow: model.contextWindow, maxTokens: model.maxTokens, thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         route: request => {
           let index = request.reason === "user" ? 0 : Math.min(Math.max(Number(request.state) || 0, 0), physical.length - 1);
@@ -458,8 +476,6 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
             ...(typeof targetCfg.temperature === "number" ? { temperature: targetCfg.temperature } : (typeof req.model.temperature === "number" ? { temperature: req.model.temperature } : {})),
             reasoning: (targetCfg.thinking && targetCfg.thinking !== "off" ? targetCfg.thinking : undefined) as any,
             signal: current.generationAbort.signal,
-            onPayload: async (payload, model) => { await diagnostic.payload(payload, model); },
-            onResponse: async response => { await diagnostic.response(response); },
           });
         },
         retryPolicy,
@@ -581,7 +597,7 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
       if (!workflow || !current.session) return;
       const stats = current.session.getSessionStats();
       const active = new Set(current.session.getActiveToolNames());
-      const declarations = current.session.getAllTools().filter(t => active.has(t.name)).map(t => ({ name: t.name, description: t.description, parameters: t.parameters }));
+      const declarations = current.session.getAllTools().filter(t => active.has(t.name)).map(t => ({ name: t.name, description: t.description, parameters: t.parameters, ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}) }));
       void send({ type: "event", event: { type: "session_metrics", data: {
         sessionId: stats.sessionId, tokens: stats.tokens.total, context: stats.contextUsage,
         toolCount: active.size, toolDefinitionBytes: Buffer.byteLength(JSON.stringify(declarations)),
@@ -631,7 +647,13 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
     const truncatedReasoning = status === "output_truncated" ? assistantReasoning(lastAssistant) : "";
     if (manager && truncatedText && !historyHasAssistantFragment(exportHistory(current.session?.messages ?? []), truncatedText)) {
       const content: AssistantMessage["content"] = [];
-      if (truncatedReasoning && (req.model.api ?? "openai-completions") !== "anthropic-messages") content.push({ type: "thinking", thinking: truncatedReasoning });
+      if (truncatedReasoning && (req.model.api ?? "openai-completions") !== "anthropic-messages") {
+        content.push({
+          type: "thinking",
+          thinking: truncatedReasoning,
+          ...((req.model.api ?? "openai-completions") === "openai-completions" ? { thinkingSignature: "reasoning_content" } : {}),
+        });
+      }
       content.push({ type: "text", text: truncatedText });
       manager.appendMessage({ role: "assistant", content, api: req.model.api ?? "openai-completions",
         provider: "cyberstrike", model: req.model.id, usage: emptyUsage(), stopReason: "stop", timestamp: Date.now() });
@@ -743,4 +765,4 @@ async function fatal(error: unknown): Promise<void> {
   rmSync(scratchRoot, { recursive: true, force: true });
   process.exit(1);
 }
-await send({ type: "ready", version: PROTOCOL_VERSION, runtime: "pi", sdkVersion: "1.8.0" });
+await send({ type: "ready", version: PROTOCOL_VERSION, runtime: "pi", sdkVersion: "1.10.0" });
