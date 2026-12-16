@@ -12,6 +12,7 @@ import (
 	"cyberstrike-ai/internal/audit"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/multiagent"
 	workflowrunner "cyberstrike-ai/internal/workflow"
 
 	"github.com/gin-gonic/gin"
@@ -181,6 +182,9 @@ func (h *WorkflowHandler) GenerateDraft(c *gin.Context) {
 	var llmErr error
 	if h.cfg != nil {
 		if llmCfg, _, ok := h.cfg.ResolveAIChannel(""); ok && strings.TrimSpace(llmCfg.APIKey) != "" && strings.TrimSpace(llmCfg.Model) != "" {
+			draftReq.FallbackChannels = multiagent.ResolveFailoverOpenAIChannels(h.cfg, llmCfg)
+			draftReq.RetryMax = h.cfg.MultiAgent.Runtime.ModelRetryMaxRetries
+			draftReq.RetryMaxDelaySec = h.cfg.MultiAgent.Runtime.ModelRetryMaxBackoffSec
 			result, llmErr = workflowrunner.GenerateDraftFromLLMWithRuntime(c.Request.Context(), h.cfg.AgentRuntime, draftReq, llmCfg)
 		} else {
 			llmErr = errors.New("AI 通道未配置 api_key 或 model")

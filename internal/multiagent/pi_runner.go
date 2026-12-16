@@ -337,8 +337,10 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 	runID := uuid.NewString()
 	prefix, dynamic := piSystemPromptParts(r.systemPrompt, r.systemPromptPrefix,
 		r.cfg.MultiAgent.Runtime.PromptCachePrefixSplit, strings.TrimSpace(r.projectID) != "")
+	primaryModel := piModelConfig(oa, r.reasoning, r.conversationID)
+	annotatePiModelChannel(r.cfg, oa, &primaryModel)
 	req := agentruntime.Request{RunID: runID, ConversationID: r.conversationID, SystemPrompt: prefix, SystemPromptDynamic: dynamic, Message: message, History: history,
-		Model: piModelConfig(oa, r.reasoning, r.conversationID),
+		Model: primaryModel,
 		Tools: tools, SessionDir: filepath.Join(root, agentruntime.ConversationStorageKey(r.conversationID), key), MaxTurns: max}
 	if !r.child {
 		req.Images, _ = ctx.Value(chatImagesKey{}).([]agentruntime.Image)
@@ -384,20 +386,7 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 	}
 	req.RetryMax = r.cfg.MultiAgent.Runtime.ModelRetryMaxRetries
 	req.RetryMaxDelayMS = r.cfg.MultiAgent.Runtime.ModelRetryMaxBackoffSec * 1000
-	for _, id := range r.cfg.MultiAgent.Runtime.ModelFailoverChannels {
-		ch, _, ok := r.cfg.ResolveAIChannel(id)
-		if !ok {
-			return nil, fmt.Errorf("unknown fallback AI channel: %s", id)
-		}
-		if ch.Model == oa.Model && ch.BaseURL == oa.BaseURL && ch.Provider == oa.Provider {
-			continue
-		}
-		fallback := piModelConfig(ch, r.reasoning, r.conversationID)
-		req.FallbackModels = append(req.FallbackModels, fallback)
-		if cap := r.cfg.MultiAgent.Runtime.ModelFailoverMaxRetries; cap > 0 && len(req.FallbackModels) >= cap {
-			break
-		}
-	}
+	req.FallbackModels = buildPiFailoverModels(r.cfg, oa, r.reasoning, r.conversationID)
 	var idsMu sync.Mutex
 	var ids []string
 	var nestedUsage agentruntime.ToolUsage
@@ -634,8 +623,41 @@ func (r *piRun) run(ctx context.Context, message string) (*RunResult, error) {
 					"attempt": retry.Attempt, "maxAttempts": retry.MaxAttempts, "delayMs": retry.DelayMS, "reasonCode": code,
 				})
 			}
-		} else if e.Type == "compaction_start" || e.Type == "model_failover" {
+		} else if e.Type == "compaction_start" {
 			progress("progress", e.Type, map[string]any{})
+		} else if e.Type == "model_failover" {
+			var fo struct {
+				Model           string `json:"model"`
+				Channel         int    `json:"channel"`
+				ChannelID       string `json:"channelId"`
+				ChannelName     string `json:"channelName"`
+				FromModel       string `json:"fromModel"`
+				FromChannelID   string `json:"fromChannelId"`
+				FromChannelName string `json:"fromChannelName"`
+				Reason          string `json:"reason"`
+			}
+			_ = json.Unmarshal(e.Data, &fo)
+			target := strings.TrimSpace(fo.ChannelName)
+			if target == "" {
+				target = strings.TrimSpace(fo.ChannelID)
+			}
+			if target != "" && fo.Model != "" && !strings.EqualFold(target, fo.Model) {
+				target = fmt.Sprintf("%s（%s）", target, fo.Model)
+			} else if target == "" {
+				target = fo.Model
+			}
+			if target == "" {
+				target = fmt.Sprintf("#%d", fo.Channel)
+			}
+			msg := fmt.Sprintf("🔀 当前模型通道请求异常，已自动切换至备用模型通道 %s。", target)
+			progress("pi_model_failover", msg, map[string]any{
+				"model":       fo.Model,
+				"channel":     fo.Channel,
+				"channelId":   fo.ChannelID,
+				"channelName": fo.ChannelName,
+				"fromModel":   fo.FromModel,
+				"reason":      fo.Reason,
+			})
 		}
 	}
 	bind := func(control agentruntime.Control) func() {

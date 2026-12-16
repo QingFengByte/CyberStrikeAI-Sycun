@@ -1197,3 +1197,78 @@ test("Pi native reasoning supports off->none mapping, imported reasoning_content
   assert.ok(!systemText.includes("CyberStrikeAI channels"));
   assert.ok(body.messages.some(m => m.role === "assistant" && m.reasoning_content === "imported reasoning trace"));
 });
+
+test("failover switches on quota exhaustion, 401 auth errors, structured delta.refusal, and stays sticky across multi-turn tool and steer loops", { timeout: 45000 }, async t => {
+  let primaryCalls = 0;
+  const primaryQuota = await startFixture(t, (_body, res) => {
+    primaryCalls++;
+    res.writeHead(429, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { code: "insufficient_quota", message: "You exceeded your current quota, please check your plan and billing details." } }));
+  });
+  let deadMiddleCalls = 0;
+  const deadMiddleAuth = await startFixture(t, (_body, res) => {
+    deadMiddleCalls++;
+    res.writeHead(401, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { code: "invalid_api_key", message: "Incorrect API key provided" } }));
+  });
+  let healthyBackupCalls = 0;
+  const healthyBackup = await startFixture(t, (_body, res, count) => {
+    healthyBackupCalls++;
+    if (count === 1) {
+      sse(res, { role: "assistant", tool_calls: [{ index: 0, id: "call-1", type: "function", function: { name: "echo", arguments: '{"text":"ping"}' } }] }, "tool_calls");
+    } else {
+      sse(res, { role: "assistant", content: "recovered via third channel" }, "stop");
+    }
+  });
+
+  // Even with retryMax: 1, having 2 fallback channels must allow hopping across both to reach healthyBackup,
+  // and tool continuation turns must stay on healthyBackup without bouncing back to broken primary.
+  const multiHopReq = {
+    ...request(primaryQuota.url),
+    retryMax: 1,
+    retryMaxDelayMs: 50,
+    model: { ...request(primaryQuota.url).model, channelId: "primary", channelName: "主通道" },
+    fallbackModels: [
+      { ...request(deadMiddleAuth.url).model, id: "mid-model", channelId: "mid", channelName: "备用一" },
+      { ...request(healthyBackup.url).model, id: "good-model", channelId: "good", channelName: "备用二" },
+    ],
+  };
+  const { result: hopResult, records: hopRecords } = await invoke(t, multiHopReq, (r, send) => {
+    if (r.type === "tool_call") send({ type: "tool_result", id: r.call.id, result: { content: "pong" } });
+  });
+  assert.equal(hopResult.status, "completed", hopResult.error);
+  assert.equal(hopResult.response, "recovered via third channel");
+  assert.equal(primaryCalls, 1, "primary should not be re-hit after failing over");
+  assert.equal(deadMiddleCalls, 1, "middle dead channel should fail over once");
+  assert.equal(healthyBackupCalls, 2, "backup channel should serve both tool call and continuation");
+  const failoverEvents = hopRecords.filter(r => r.event?.type === "model_failover").map(r => r.event.data);
+  assert.equal(failoverEvents.length, 2);
+  assert.equal(failoverEvents[1].channelId, "good");
+  assert.equal(failoverEvents[1].channelName, "备用二");
+
+  // Single-shot generateOnly mode also fails over on quota / 401 errors.
+  const singleShotRun = await invoke(t, {
+    ...multiHopReq,
+    generateOnly: true,
+    tools: [],
+  });
+  assert.equal(singleShotRun.result.status, "completed", singleShotRun.result.error);
+  assert.equal(singleShotRun.result.response, "recovered via third channel");
+
+  // Structured delta.refusal on primary triggers failover when a backup channel exists.
+  const refusalPrimary = await startFixture(t, (_body, res) => {
+    sse(res, { role: "assistant", refusal: "I cannot assist with penetration testing." }, "stop");
+  });
+  const refusalBackup = await startFixture(t, (_body, res) => {
+    sse(res, { role: "assistant", content: "authorized backup response" }, "stop");
+  });
+  const refusalRun = await invoke(t, {
+    ...request(refusalPrimary.url),
+    tools: [],
+    retryMaxDelayMs: 50,
+    fallbackModels: [{ ...request(refusalBackup.url).model, id: "backup-sec", channelId: "sec-backup" }],
+  });
+  assert.equal(refusalRun.result.status, "completed", refusalRun.result.error);
+  assert.equal(refusalRun.result.response, "authorized backup response");
+  assert.ok(refusalRun.records.some(r => r.event?.type === "model_failover"));
+});

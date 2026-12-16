@@ -243,10 +243,11 @@ func (r *deepAssessmentRuntime) runDecomposeOnce(ctx context.Context, cfg anyCon
 		if metricsErr != nil {
 			return "", false, metricsErr
 		}
-		cause := err
-		if cause == nil && res != nil && res.Error != "" && !goalsSaved {
-			cause = errors.New(res.Error)
+		resErr, resResp := "", ""
+		if res != nil {
+			resErr, resResp = res.Error, res.Response
 		}
+		cause := assessmentCandidateFailureCause(err, resErr, resResp, goalsSaved)
 		if cause != nil && idx+1 < len(candidates) && shouldFailoverAssessmentCandidate(cause) && ctx.Err() == nil {
 			r.recordFailoverEvent(t.ID, "goals", cand.channel, candidates[idx+1].channel, cause)
 			continue

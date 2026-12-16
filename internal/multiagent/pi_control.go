@@ -301,11 +301,13 @@ func RunNativeControl(ctx context.Context, cfg *config.Config, storageKey, instr
 		}
 	}
 
+	primaryModel := piModelConfig(cfg.OpenAI, nil, storageKey)
+	annotatePiModelChannel(cfg, cfg.OpenAI, &primaryModel)
 	req := agentruntime.Request{
 		RunID:          uuid.NewString(),
 		SystemPrompt:   instruction,
 		Message:        "Continue the assessment using the latest host state. Submit a structured decision with the provided tool.",
-		Model:          piModelConfig(cfg.OpenAI, nil, storageKey),
+		Model:          primaryModel,
 		Tools:          definitions,
 		SessionDir:     filepath.Join(cfg.AgentSessionDir(), "deep-assessments", agentruntime.ConversationStorageKey(storageKey)),
 		MaxTurns:       limits.MaxTurns,
@@ -313,11 +315,7 @@ func RunNativeControl(ctx context.Context, cfg *config.Config, storageKey, instr
 	}
 	req.RetryMax = cfg.MultiAgent.Runtime.ModelRetryMaxRetries
 	req.RetryMaxDelayMS = cfg.MultiAgent.Runtime.ModelRetryMaxBackoffSec * 1000
-	for _, id := range cfg.MultiAgent.Runtime.ModelFailoverChannels {
-		if ch, _, ok := cfg.ResolveAIChannel(id); ok {
-			req.FallbackModels = append(req.FallbackModels, piModelConfig(ch, nil, storageKey))
-		}
-	}
+	req.FallbackModels = buildPiFailoverModels(cfg, cfg.OpenAI, nil, storageKey)
 	res, err := (agentruntime.Pi{NodePath: cfg.AgentRuntime.NodePath, WorkerPath: cfg.AgentRuntime.WorkerPath}).Run(actCtx, req, wrappedExecute, wrappedEmit, nil)
 	if te := actCtx.TimeoutError(); te != nil && ctx.Err() == nil {
 		return res, te

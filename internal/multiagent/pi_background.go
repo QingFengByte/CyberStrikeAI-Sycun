@@ -65,12 +65,15 @@ func CompleteBackgroundStepWithRuntime(ctx context.Context, runtime config.Agent
 
 // SingleShot is one bounded generation with no host tool execution.
 type SingleShot struct {
-	SystemPrompt string
-	Message      string
-	History      []agent.ChatMessage
-	Images       []agentruntime.Image
-	MaxTokens    int
-	ExtraFields  map[string]any
+	SystemPrompt     string
+	Message          string
+	History          []agent.ChatMessage
+	Images           []agentruntime.Image
+	MaxTokens        int
+	ExtraFields      map[string]any
+	FallbackChannels []config.OpenAIConfig
+	RetryMax         int
+	RetryMaxDelaySec int
 }
 
 // CompleteTextWithRuntime runs a text-only single shot through the Pi runtime.
@@ -89,26 +92,50 @@ func completeSingleShot(ctx context.Context, runtime config.AgentRuntimeConfig, 
 	if err := runtime.Validate(); err != nil {
 		return "", err
 	}
-	if req.MaxTokens > 0 && oa.MaxCompletionTokensEffective() > req.MaxTokens {
-		oa.MaxCompletionTokens = req.MaxTokens
-	}
-	model := piModelConfig(oa, nil, openai.SessionIDFromContext(ctx))
-	if len(req.ExtraFields) > 0 {
-		// The model may alias the channel's own map; never write through it.
-		merged := make(map[string]any, len(model.ExtraFields)+len(req.ExtraFields))
-		for key, value := range model.ExtraFields {
-			merged[key] = value
+	sessionID := openai.SessionIDFromContext(ctx)
+	applySingleShotModelOverrides := func(candidate config.OpenAIConfig) agentruntime.Model {
+		if req.MaxTokens > 0 && candidate.MaxCompletionTokensEffective() > req.MaxTokens {
+			candidate.MaxCompletionTokens = req.MaxTokens
 		}
-		for key, value := range req.ExtraFields {
-			if key == "temperature" && model.API != "openai-completions" {
-				if temp, ok := numericFloat64(value); ok {
-					model.Temperature = &temp
-					continue
-				}
+		m := piModelConfig(candidate, nil, sessionID)
+		if len(req.ExtraFields) > 0 {
+			// The model may alias the channel's own map; never write through it.
+			merged := make(map[string]any, len(m.ExtraFields)+len(req.ExtraFields))
+			for key, value := range m.ExtraFields {
+				merged[key] = value
 			}
-			merged[key] = value
+			for key, value := range req.ExtraFields {
+				if key == "temperature" && m.API != "openai-completions" {
+					if temp, ok := numericFloat64(value); ok {
+						m.Temperature = &temp
+						continue
+					}
+				}
+				merged[key] = value
+			}
+			m.ExtraFields = merged
 		}
-		model.ExtraFields = merged
+		return m
+	}
+	model := applySingleShotModelOverrides(oa)
+	var fallbacks []agentruntime.Model
+	seen := []config.OpenAIConfig{oa}
+	for _, fb := range req.FallbackChannels {
+		dup := false
+		for _, existing := range seen {
+			if SamePhysicalAIChannel(fb, existing) {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		seen = append(seen, fb)
+		if oa.ImageInput == "enabled" {
+			fb.ImageInput = "enabled"
+		}
+		fallbacks = append(fallbacks, applySingleShotModelOverrides(fb))
 	}
 	history, err := piHistoryJSON(req.History)
 	if err != nil {
@@ -116,7 +143,9 @@ func completeSingleShot(ctx context.Context, runtime config.AgentRuntimeConfig, 
 	}
 	result, err := (agentruntime.Pi{NodePath: runtime.NodePath, WorkerPath: runtime.WorkerPath}).Run(ctx, agentruntime.Request{
 		RunID: uuid.NewString(), GenerateOnly: true, SystemPrompt: req.SystemPrompt, Message: req.Message,
-		History: history, Images: req.Images, Model: model, Tools: []agentruntime.Tool{}, MaxTurns: 1,
+		History: history, Images: req.Images, Model: model, FallbackModels: fallbacks,
+		RetryMax: req.RetryMax, RetryMaxDelayMS: req.RetryMaxDelaySec * 1000,
+		Tools: []agentruntime.Tool{}, MaxTurns: 1,
 	}, nil, nil, nil)
 	if err != nil {
 		return "", err

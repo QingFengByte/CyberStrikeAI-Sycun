@@ -368,6 +368,7 @@ func (h *ConfigHandler) GetConfig(c *gin.Context) {
 	if !effectiveRuntime.ToolSearchIncludeBuiltinsEffective() {
 		builtinAlwaysVisible = []string{builtin.ToolGetToolExecution, builtin.ToolWaitToolExecution, builtin.ToolCancelToolExecution}
 	}
+	failoverChannels := append([]string{}, h.config.MultiAgent.Runtime.ModelFailoverChannels...)
 	multiPub := config.MultiAgentPublic{
 		Enabled:                      h.config.MultiAgent.Enabled,
 		RobotDefaultAgentMode:        config.NormalizeRobotAgentMode(h.config.MultiAgent),
@@ -377,7 +378,7 @@ func (h *ConfigHandler) GetConfig(c *gin.Context) {
 		PlanExecuteLoopMaxIterations: h.config.MultiAgent.PlanExecuteLoopMaxIterations,
 		ModelRetryMaxRetries:         h.config.MultiAgent.Runtime.ModelRetryMaxRetries,
 		ModelRetryMaxBackoffSec:      h.config.MultiAgent.Runtime.ModelRetryMaxBackoffSec,
-		ModelFailoverChannels:        append([]string(nil), h.config.MultiAgent.Runtime.ModelFailoverChannels...),
+		ModelFailoverChannels:        failoverChannels,
 		ModelFailoverMaxRetries:      h.config.MultiAgent.Runtime.ModelFailoverMaxRetries,
 		ToolSearchAlwaysVisibleTools: append([]string(nil), h.config.MultiAgent.Runtime.ToolSearchAlwaysVisibleTools...),
 		ToolSearchAlwaysVisibleEffectiveTools: mergeToolNameLists(
@@ -961,7 +962,7 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 		h.config.AgentRuntime = updated
 	}
 
-	// 更新OpenAI配置
+	// 更新OpenAI配置（若同时提交 ai 与 openai，以多通道 ai 及 ai.default_channel 为准，防止旧 openai 覆盖新切换的默认通道）
 	if req.AI != nil {
 		h.config.AI = *req.AI
 		h.config.ApplyDefaultAIChannel()
@@ -969,12 +970,15 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 			zap.String("default_channel", h.config.AI.DefaultChannel),
 			zap.Int("channels", len(h.config.AI.Channels)),
 		)
-	}
-	if req.OpenAI != nil {
+	} else if req.OpenAI != nil {
 		h.config.OpenAI = *req.OpenAI
 		h.config.AI.EnsureDefaultFromOpenAI(h.config.OpenAI)
 		if def := config.NormalizeAIChannelID(h.config.AI.DefaultChannel); def != "" {
-			h.config.AI.Channels[def] = config.AIChannelFromOpenAI(def, "Default", h.config.OpenAI)
+			name := "Default"
+			if prev, ok := h.config.AI.Channels[def]; ok && strings.TrimSpace(prev.Name) != "" {
+				name = prev.Name
+			}
+			h.config.AI.Channels[def] = config.AIChannelFromOpenAI(def, name, h.config.OpenAI)
 		}
 		h.logger.Info("更新OpenAI配置",
 			zap.String("base_url", h.config.OpenAI.BaseURL),
@@ -1217,45 +1221,74 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 		h.logger.Info("更新C2配置", zap.Bool("enabled", v))
 	}
 
-	// 多代理标量（sub_agents 等仍由 config.yaml 维护）
+	// 多代理标量（sub_agents 等仍由 config.yaml 维护；指针字段按需增量更新，省略时保留现有值）
 	if req.MultiAgent != nil {
-		h.config.MultiAgent.Enabled = req.MultiAgent.Enabled
-		h.config.MultiAgent.BatchUseMultiAgent = req.MultiAgent.BatchUseMultiAgent
-		if mode := strings.TrimSpace(req.MultiAgent.RobotDefaultAgentMode); mode != "" {
-			h.config.MultiAgent.RobotDefaultAgentMode = mode
-		} else {
-			h.config.MultiAgent.RobotDefaultAgentMode = "single"
+		if req.MultiAgent.Enabled != nil {
+			h.config.MultiAgent.Enabled = *req.MultiAgent.Enabled
+		}
+		if req.MultiAgent.BatchUseMultiAgent != nil {
+			h.config.MultiAgent.BatchUseMultiAgent = *req.MultiAgent.BatchUseMultiAgent
+		}
+		if req.MultiAgent.RobotDefaultAgentMode != nil {
+			if mode := strings.TrimSpace(*req.MultiAgent.RobotDefaultAgentMode); mode != "" {
+				h.config.MultiAgent.RobotDefaultAgentMode = mode
+			} else {
+				h.config.MultiAgent.RobotDefaultAgentMode = "single"
+			}
 		}
 		if req.MultiAgent.PlanExecuteLoopMaxIterations != nil {
 			h.config.MultiAgent.PlanExecuteLoopMaxIterations = *req.MultiAgent.PlanExecuteLoopMaxIterations
 		}
 
-		if req.MultiAgent.ModelRetryMaxRetries != nil {
-			v := *req.MultiAgent.ModelRetryMaxRetries
+		modelRetryMaxRetries := req.MultiAgent.ModelRetryMaxRetries
+		modelRetryMaxBackoffSec := req.MultiAgent.ModelRetryMaxBackoffSec
+		modelFailoverChannels := req.MultiAgent.ModelFailoverChannels
+		modelFailoverMaxRetries := req.MultiAgent.ModelFailoverMaxRetries
+		toolSearchAlwaysVisibleTools := req.MultiAgent.ToolSearchAlwaysVisibleTools
+		if rt := req.MultiAgent.Runtime; rt != nil {
+			if rt.ModelRetryMaxRetries != nil {
+				modelRetryMaxRetries = rt.ModelRetryMaxRetries
+			}
+			if rt.ModelRetryMaxBackoffSec != nil {
+				modelRetryMaxBackoffSec = rt.ModelRetryMaxBackoffSec
+			}
+			if rt.ModelFailoverChannels != nil {
+				modelFailoverChannels = rt.ModelFailoverChannels
+			}
+			if rt.ModelFailoverMaxRetries != nil {
+				modelFailoverMaxRetries = rt.ModelFailoverMaxRetries
+			}
+			if rt.ToolSearchAlwaysVisibleTools != nil {
+				toolSearchAlwaysVisibleTools = rt.ToolSearchAlwaysVisibleTools
+			}
+		}
+
+		if modelRetryMaxRetries != nil {
+			v := *modelRetryMaxRetries
 			if v < 0 {
 				v = 0
 			}
 			h.config.MultiAgent.Runtime.ModelRetryMaxRetries = v
 		}
-		if req.MultiAgent.ModelRetryMaxBackoffSec != nil {
-			v := *req.MultiAgent.ModelRetryMaxBackoffSec
+		if modelRetryMaxBackoffSec != nil {
+			v := *modelRetryMaxBackoffSec
 			if v < 0 {
 				v = 0
 			}
 			h.config.MultiAgent.Runtime.ModelRetryMaxBackoffSec = v
 		}
-		if req.MultiAgent.ModelFailoverChannels != nil {
-			h.config.MultiAgent.Runtime.ModelFailoverChannels = dedupeTrimmedStringList(*req.MultiAgent.ModelFailoverChannels)
+		if modelFailoverChannels != nil {
+			h.config.MultiAgent.Runtime.ModelFailoverChannels = dedupeTrimmedStringList(*modelFailoverChannels)
 		}
-		if req.MultiAgent.ModelFailoverMaxRetries != nil {
-			v := *req.MultiAgent.ModelFailoverMaxRetries
+		if modelFailoverMaxRetries != nil {
+			v := *modelFailoverMaxRetries
 			if v < 0 {
 				v = 0
 			}
 			h.config.MultiAgent.Runtime.ModelFailoverMaxRetries = v
 		}
-		if req.MultiAgent.ToolSearchAlwaysVisibleTools != nil {
-			h.config.MultiAgent.Runtime.ToolSearchAlwaysVisibleTools = dedupeToolNameList(*req.MultiAgent.ToolSearchAlwaysVisibleTools)
+		if toolSearchAlwaysVisibleTools != nil {
+			h.config.MultiAgent.Runtime.ToolSearchAlwaysVisibleTools = dedupeToolNameList(*toolSearchAlwaysVisibleTools)
 		}
 		h.logger.Info("更新多代理配置",
 			zap.Bool("enabled", h.config.MultiAgent.Enabled),

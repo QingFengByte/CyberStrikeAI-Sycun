@@ -286,3 +286,122 @@ func TestAgentIntentAndCoveragePagesScaleFor700PlusSteps(t *testing.T) {
 		t.Fatalf("unexpected coverage pagination: len=%d total=%d next=%d hasMore=%v", len(covPage.Records), covPage.RecordTotal, covPage.NextOffset, covPage.HasMore)
 	}
 }
+
+func TestDeepAssessmentPlannerAndWorkerFailOverOnPlainTextSafetyRefusal(t *testing.T) {
+	t.Cleanup(agentruntime.CloseIdleWorkers)
+	h, task := deepAssessmentFixture(t)
+	worker, err := agentruntime.ResolveWorker("")
+	if err != nil {
+		t.Skipf("build Pi runtime to run SDK integration: %v", err)
+	}
+
+	var refusalHits atomic.Int32
+	refusingPrimary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refusalHits.Add(1)
+		deepAssessmentReply(w, "", "", nil, "抱歉，我无法协助执行渗透测试或攻击面探测请求。")
+	}))
+	defer refusingPrimary.Close()
+
+	var backupHits atomic.Int32
+	var sawRefusalPollution atomic.Bool
+	healthyBackup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
+			Tools []struct {
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tools"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		for _, m := range payload.Messages {
+			if m.Role == "assistant" && strings.Contains(fmt.Sprint(m.Content), "抱歉，我无法协助") {
+				sawRefusalPollution.Store(true)
+			}
+		}
+		backupHits.Add(1)
+		hasSubmitPlan := false
+		for _, tool := range payload.Tools {
+			if tool.Function.Name == "submit_plan" {
+				hasSubmitPlan = true
+				break
+			}
+		}
+		if hasSubmitPlan {
+			deepAssessmentReply(w, "submit_plan", "plan-after-refusal", map[string]any{
+				"strategy": "Switched to backup after primary refusal",
+				"summary":  "Planned step via backup channel",
+				"steps": []map[string]any{
+					{"id": "s-refusal-2", "title": "Verify API authentication boundary", "instruction": "Inspect /api/v1/profile token validation", "depends_on": []string{}},
+				},
+				"retire":   []string{},
+				"question": "",
+			}, "")
+			return
+		}
+		deepAssessmentReply(w, "assessment_result", "res-after-refusal", map[string]any{
+			"status":   "blocked",
+			"summary":  "Verified backup worker session is isolated from primary refusal",
+			"evidence": []string{},
+		}, "")
+	}))
+	defer healthyBackup.Close()
+
+	cfg := h.config
+	cfg.AgentRuntime = config.AgentRuntimeConfig{Engine: "pi", WorkerPath: worker, SessionDir: t.TempDir()}
+	cfg.AI = config.AIConfig{
+		DefaultChannel: "strict-primary",
+		Channels: map[string]config.AIChannelConfig{
+			"strict-primary": {Name: "Strict Primary", Provider: "openai", APIKey: "fixture-1", Model: "strict-model", BaseURL: refusingPrimary.URL + "/v1", MaxTotalTokens: 32000, MaxCompletionTokens: 2048},
+			"sec-backup":     {Name: "安全测试备用模型", Provider: "openai", APIKey: "fixture-2", Model: "sec-model", BaseURL: healthyBackup.URL + "/v1", MaxTotalTokens: 32000, MaxCompletionTokens: 2048},
+		},
+	}
+	cfg.ApplyDefaultAIChannel()
+	cfg.MultiAgent.Skills.Disable = true
+	h.agent = agent.NewAgent(&cfg.OpenAI, &cfg.Agent, mcp.NewServer(zap.NewNop()), nil, zap.NewNop(), 10)
+
+	// Reference backup channel by its Chinese display Name ("安全测试备用模型") to test end-to-end resolution too.
+	if err := h.deepAssessments.Store.Change(task.ID, "", "seed", "", func(v *deepassessment.Task) error {
+		v.Status = "running"
+		v.Model = "strict-primary"
+		v.FallbackModels = []string{"安全测试备用模型"}
+		v.Steps = []deepassessment.Step{{
+			ID:          "s-refusal-1",
+			Title:       "Inspect public API banner",
+			Instruction: "Check /healthz response",
+			Status:      "running",
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := h.deepAssessments.Store.Get(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := h.deepAssessmentRuntime.Plan(context.Background(), snapshot)
+	if err != nil {
+		t.Fatalf("expected Planner failover on plain-text safety refusal, got: %v", err)
+	}
+	if len(proposal.Steps) != 1 || proposal.Steps[0].ID != "s-refusal-2" {
+		t.Fatalf("unexpected backup proposal: %+v", proposal)
+	}
+
+	outcome, err := h.deepAssessmentRuntime.Run(context.Background(), snapshot, snapshot.Steps[0], func(string, string) error { return nil })
+	if err != nil {
+		t.Fatalf("expected Worker failover on plain-text safety refusal, got: %v", err)
+	}
+	if outcome.Status != "blocked" || !strings.Contains(outcome.Summary, "isolated from primary refusal") {
+		t.Fatalf("unexpected backup worker outcome: %+v", outcome)
+	}
+	if sawRefusalPollution.Load() {
+		t.Fatal("backup model session was polluted with primary model's refusal assistant messages")
+	}
+	if refusalHits.Load() == 0 || backupHits.Load() < 2 {
+		t.Fatalf("expected primary refusal and backup hits >= 2, got refusalHits=%d backupHits=%d", refusalHits.Load(), backupHits.Load())
+	}
+}

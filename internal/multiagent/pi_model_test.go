@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cyberstrike-ai/internal/agent"
+	"cyberstrike-ai/internal/agentruntime"
 	"cyberstrike-ai/internal/config"
 	"go.uber.org/zap"
 )
@@ -358,5 +359,76 @@ func TestPiNativeReasoningWirePayloads(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRunSingleAgentFailsOverBetweenSameModelMultiAccountKeysAndEmitsFailoverNote(t *testing.T) {
+	t.Cleanup(agentruntime.CloseIdleWorkers)
+	cfg := piTestConfig(t)
+
+	var key1Hits, key2Hits int
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		if auth == "Bearer sk-account-1" {
+			key1Hits++
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"code":"insufficient_quota","message":"Account 1 quota exhausted"}}`))
+			return
+		}
+		if auth == "Bearer sk-account-2" {
+			key2Hits++
+			piReply(w, "", "", nil, "answered by backup key")
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer gateway.Close()
+
+	cfg.AI = config.AIConfig{
+		DefaultChannel: "acct-1",
+		Channels: map[string]config.AIChannelConfig{
+			"acct-1": {
+				Name:     "主账号",
+				Provider: "openai_compatible",
+				BaseURL:  gateway.URL + "/v1",
+				APIKey:   "sk-account-1",
+				Model:    "deepseek-chat",
+			},
+			"acct-2": {
+				Name:     "备用账号二",
+				Provider: "openai_compatible",
+				BaseURL:  gateway.URL + "/v1",
+				APIKey:   "sk-account-2",
+				Model:    "deepseek-chat",
+			},
+		},
+	}
+	cfg.ApplyDefaultAIChannel()
+	cfg.MultiAgent.Skills.Disable = true
+	cfg.MultiAgent.Runtime.ModelFailoverChannels = []string{"stale-deleted-channel", "备用账号二"}
+	cfg.MultiAgent.Runtime.ModelRetryMaxBackoffSec = 1
+
+	var failoverNotes []string
+	progress := func(kind, text string, _ interface{}) {
+		if kind == "pi_model_failover" {
+			failoverNotes = append(failoverNotes, text)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	res, err := RunSingleAgent(ctx, cfg, &cfg.MultiAgent, piTestAgent(cfg, nil), nil, zap.NewNop(), "", "", "Say ok", nil, nil, progress, nil, "")
+	if err != nil {
+		t.Fatalf("expected failover to second API key on same model/baseURL, got err: %v", err)
+	}
+	if res == nil || res.Response != "answered by backup key" {
+		t.Fatalf("unexpected response: %+v", res)
+	}
+	if key1Hits != 1 || key2Hits != 1 {
+		t.Fatalf("expected key1Hits=1 key2Hits=1, got key1=%d key2=%d", key1Hits, key2Hits)
+	}
+	if len(failoverNotes) != 1 || !strings.Contains(failoverNotes[0], "备用账号二") {
+		t.Fatalf("expected pi_model_failover progress event naming 备用账号二, got: %#v", failoverNotes)
 	}
 }

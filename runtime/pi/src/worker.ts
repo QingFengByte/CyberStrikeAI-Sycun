@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { InMemoryCredentialStore, retryAssistantCall, type Model, type Api, type AssistantMessage, type ImageContent, type Message, type RetryPolicy } from "@earendil-works/pi-ai";
+import { InMemoryCredentialStore, isContextOverflow, isRetryableAssistantError, retryDelayMs, type Model, type Api, type AssistantMessage, type ImageContent, type Message, type RetryPolicy } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import {
   createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager,
@@ -18,6 +18,8 @@ import { compactToolJSON } from "./tool-output.js";
 installModelFetchPolicy();
 
 interface ModelConfig {
+  channelId?: string;
+  channelName?: string;
   provider: string;
   api?: "openai-completions" | "openai-responses" | "anthropic-messages" | "google-generative-ai" | "google-vertex"
     | "bedrock-converse-stream" | "mistral-conversations" | "azure-openai-responses";
@@ -396,6 +398,13 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
             const hasVisibleOutput = event.message.content.some(block =>
               block.type === "toolCall" || (block.type === "text" && block.text.trim().length > 0));
             if (!hasVisibleOutput) {
+              const modelIdx = physical.findIndex(p => p.provider === m.provider);
+              if (physical.length > 1 && modelIdx >= 0 && modelIdx < physical.length - 1) {
+                event.message.stopReason = "error";
+                event.message.errorMessage = `Provider safety refusal: ${refusalText.trim()}`;
+                bridged.push({ type: "error", reason: "error", error: event.message });
+                continue;
+              }
               const textBlock = { type: "text" as const, text: refusalText };
               const contentIndex = event.message.content.push(textBlock) - 1;
               bridged.push({ type: "text_start", contentIndex, partial: event.message });
@@ -416,16 +425,36 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
       return bridged;
     };
     let model = physical[0];
+    let activeChannelIndex = 0;
+    const canFailoverMessage = (failedMessage: AssistantMessage | undefined, targetModel: Model<Api>): boolean => {
+      if (current.canceled) return false;
+      if (!failedMessage || failedMessage.stopReason !== "error") return false;
+      if (isContextOverflow(failedMessage, targetModel.contextWindow)) return false;
+      return true;
+    };
+    const failoverEventPayload = (fromIdx: number, toIdx: number, reason?: string) => ({
+      model: physical[toIdx].id,
+      channel: toIdx,
+      ...(configs[toIdx].channelId ? { channelId: configs[toIdx].channelId } : {}),
+      ...(configs[toIdx].channelName ? { channelName: configs[toIdx].channelName } : {}),
+      fromModel: physical[fromIdx].id,
+      ...(configs[fromIdx].channelId ? { fromChannelId: configs[fromIdx].channelId } : {}),
+      ...(configs[fromIdx].channelName ? { fromChannelName: configs[fromIdx].channelName } : {}),
+      ...(reason ? { reason: reason.slice(0, 240) } : {}),
+    });
     if (physical.length > 1) {
       runtime.registerVirtualModel({ provider: "cyberstrike-router", id: "auto", name: model.name || model.id,
         contextWindow: model.contextWindow, maxTokens: model.maxTokens, thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         route: request => {
-          let index = request.reason === "user" ? 0 : Math.min(Math.max(Number(request.state) || 0, 0), physical.length - 1);
-          if (request.reason === "retry" && request.failed && !/context|token limit|401|403|unauthorized|forbidden|quota/i.test(request.failed.message.errorMessage ?? "")) {
+          let index = activeChannelIndex;
+          if (request.reason === "retry" && request.failed && canFailoverMessage(request.failed.message, request.failed.model ?? physical[index])) {
             const next = Math.min(index + 1, physical.length - 1);
-            if (next !== index) void send({ type: "event", event: { type: "model_failover", data: { model: physical[next].id, channel: next } } });
+            if (next !== index) {
+              void send({ type: "event", event: { type: "model_failover", data: failoverEventPayload(index, next, request.failed.message.errorMessage) } });
+            }
             index = next;
           }
+          activeChannelIndex = index;
           return { model: physical[index], thinkingLevel: (configs[index].thinking || "off") as any, state: index };
         },
       });
@@ -448,10 +477,12 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
     const systemPrompt = req.systemPrompt + skillsPrompt
       + (codemodeEnabled ? "\nUse codemode to batch, join, or filter multi-step tool calls in a single sandboxed JavaScript turn when raw tool outputs would be large." : "")
       + (req.systemPromptDynamic ?? "");
+    const fallbackBudget = Math.max(0, configs.length - 1);
+    const configuredRetryMax = req.retryMax && req.retryMax > 0 ? req.retryMax : 4;
     const retryPolicy: RetryPolicy = {
       enabled: true,
       baseDelayMs: 2_000,
-      maxRetries: req.retryMax && req.retryMax > 0 ? req.retryMax : Math.max(4, configs.length - 1),
+      maxRetries: Math.max(configuredRetryMax, fallbackBudget),
       maxAgentDelayMs: req.retryMaxDelayMs && req.retryMaxDelayMs > 0 ? req.retryMaxDelayMs : 30_000,
     };
     if (req.generateOnly) {
@@ -463,39 +494,65 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
         input.appendMessage({ role: "user", content: req.message, timestamp: Date.now() });
       }
       let channelIndex = 0;
-      const answer = await retryAssistantCall(
-        () => {
-          const target = physical[channelIndex];
-          const targetCfg = configs[channelIndex];
-          return runtime.completeSimple(target, {
-            systemPrompt,
-            messages: input.buildSessionContext().messages as Message[],
-            ...(req.tools.length ? { tools: req.tools } : {}),
-          }, {
-            maxTokens: targetCfg.maxTokens || req.model.maxTokens,
-            ...(typeof targetCfg.temperature === "number" ? { temperature: targetCfg.temperature } : (typeof req.model.temperature === "number" ? { temperature: req.model.temperature } : {})),
-            reasoning: (targetCfg.thinking && targetCfg.thinking !== "off" ? targetCfg.thinking : undefined) as any,
-            signal: current.generationAbort.signal,
-          });
-        },
-        retryPolicy,
-        current.generationAbort.signal,
-        {
-          onRetryScheduled: async (attempt, maxAttempts, delayMs, errorMessage) => {
-            if (physical.length > 1 && !/context|token limit|401|403|unauthorized|forbidden|quota/i.test(errorMessage)) {
-              const next = Math.min(channelIndex + 1, physical.length - 1);
-              if (next !== channelIndex) {
-                channelIndex = next;
-                await send({ type: "event", event: { type: "model_failover", data: { model: physical[next].id, channel: next } } }).catch(() => {});
-              }
-            }
-            await send({ type: "event", event: { type: "auto_retry_start", data: { attempt, maxAttempts, delayMs, errorMessage } } }).catch(() => {});
-          },
-          onRetryFinished: async (success, attempt, finalError) => {
-            await send({ type: "event", event: { type: "auto_retry_end", data: { success, attempt, ...(finalError ? { finalError } : {}) } } }).catch(() => {});
-          },
-        },
-      );
+      let attempt = 0;
+      let hadRetry = false;
+      const maxAttempts = retryPolicy.enabled ? retryPolicy.maxRetries : 0;
+      let answer: AssistantMessage;
+      for (;;) {
+        const target = physical[channelIndex];
+        const targetCfg = configs[channelIndex];
+        answer = await runtime.completeSimple(target, {
+          systemPrompt,
+          messages: input.buildSessionContext().messages as Message[],
+          ...(req.tools.length ? { tools: req.tools } : {}),
+        }, {
+          maxTokens: targetCfg.maxTokens || req.model.maxTokens,
+          ...(typeof targetCfg.temperature === "number" ? { temperature: targetCfg.temperature } : (typeof req.model.temperature === "number" ? { temperature: req.model.temperature } : {})),
+          reasoning: (targetCfg.thinking && targetCfg.thinking !== "off" ? targetCfg.thinking : undefined) as any,
+          signal: current.generationAbort.signal,
+        });
+        if (answer.stopReason === "aborted") {
+          if (hadRetry) await send({ type: "event", event: { type: "auto_retry_end", data: { success: false, attempt } } }).catch(() => {});
+          break;
+        }
+        if (answer.stopReason !== "error") {
+          if (hadRetry) await send({ type: "event", event: { type: "auto_retry_end", data: { success: true, attempt } } }).catch(() => {});
+          break;
+        }
+        const errorMessage = answer.errorMessage || "Unknown error";
+        const hasNextChannel = channelIndex + 1 < physical.length && canFailoverMessage(answer, target);
+        const retryableSameChannel = isRetryableAssistantError(answer);
+        if (attempt >= maxAttempts || (!hasNextChannel && !retryableSameChannel)) {
+          if (hadRetry) await send({ type: "event", event: { type: "auto_retry_end", data: { success: false, attempt, finalError: errorMessage } } }).catch(() => {});
+          break;
+        }
+        attempt++;
+        hadRetry = true;
+        const delayMs = hasNextChannel && !retryableSameChannel
+          ? Math.min(200, retryPolicy.maxAgentDelayMs ?? 30_000)
+          : retryDelayMs(retryPolicy, attempt);
+        if (hasNextChannel) {
+          const prevIndex = channelIndex;
+          channelIndex++;
+          await send({ type: "event", event: { type: "model_failover", data: failoverEventPayload(prevIndex, channelIndex, errorMessage) } }).catch(() => {});
+        }
+        await send({ type: "event", event: { type: "auto_retry_start", data: { attempt, maxAttempts, delayMs, errorMessage } } }).catch(() => {});
+        if (current.generationAbort.signal.aborted) {
+          await send({ type: "event", event: { type: "auto_retry_end", data: { success: false, attempt, finalError: errorMessage } } }).catch(() => {});
+          answer = { ...answer, stopReason: "aborted" };
+          break;
+        }
+        await new Promise<void>(resolveSleep => {
+          const onAbort = () => { clearTimeout(timer); resolveSleep(); };
+          const timer = setTimeout(() => { current.generationAbort.signal.removeEventListener("abort", onAbort); resolveSleep(); }, delayMs);
+          current.generationAbort.signal.addEventListener("abort", onAbort, { once: true });
+        });
+        if (current.generationAbort.signal.aborted) {
+          await send({ type: "event", event: { type: "auto_retry_end", data: { success: false, attempt, finalError: errorMessage } } }).catch(() => {});
+          answer = { ...answer, stopReason: "aborted" };
+          break;
+        }
+      }
       diagnostic.event(answer);
       if (answer.stopReason === "aborted") { status = "canceled"; return; }
       if (answer.stopReason === "error") throw new Error(answer.errorMessage || "Model request failed");
@@ -555,6 +612,17 @@ async function run(req: RunRequest, current: ActiveRun): Promise<void> {
       resourceLoader: loader,
     }));
     if (searchEnabled || workflow || codemodeEnabled || req.diagnosticBytes) await current.session!.bindExtensions({});
+    if (physical.length > 1) {
+      const sessionAny = current.session as any;
+      if (typeof sessionAny._isRetryableError === "function") {
+        const origIsRetryable = sessionAny._isRetryableError.bind(sessionAny);
+        sessionAny._isRetryableError = (message: AssistantMessage) => {
+          if (origIsRetryable(message)) return true;
+          if (activeChannelIndex >= physical.length - 1) return false;
+          return canFailoverMessage(message, physical[activeChannelIndex]);
+        };
+      }
+    }
     current.session!.agent.toolExecution = "sequential";
     let turns = 0;
     const previousFinish = current.session!.agent.finishTurn;

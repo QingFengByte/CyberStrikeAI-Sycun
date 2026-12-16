@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"cyberstrike-ai/internal/agentruntime"
-	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
 	"cyberstrike-ai/internal/deepassessment"
 	"cyberstrike-ai/internal/multiagent"
@@ -130,8 +129,8 @@ func (h *AgentHandler) ConsolidateDeepAssessmentFindings(c *gin.Context) {
 	summary := ""
 
 	if h.deepAssessmentRuntime != nil && h.deepAssessmentRuntime.snapshot != nil {
-		if cfg, cfgErr := h.deepAssessmentRuntime.configuration(task); cfgErr == nil && (strings.TrimSpace(cfg.OpenAI.Model) != "" || strings.TrimSpace(cfg.OpenAI.BaseURL) != "") {
-			aiMerged, aiSummary, aiErr := h.runAICaseConsolidation(ctx, cfg, task, eligible, session.UserID, readAccess, writeAccess)
+		if candidates, cfgErr := h.deepAssessmentRuntime.candidateConfigurations(task); cfgErr == nil && len(candidates) > 0 && (strings.TrimSpace(candidates[0].cfg.OpenAI.Model) != "" || strings.TrimSpace(candidates[0].cfg.OpenAI.BaseURL) != "") {
+			aiMerged, aiSummary, aiErr := h.runAICaseConsolidation(ctx, candidates, task, eligible, session.UserID, readAccess, writeAccess)
 			if aiErr == nil {
 				mergedCount = aiMerged
 				mode = "ai"
@@ -171,7 +170,7 @@ func (h *AgentHandler) ConsolidateDeepAssessmentFindings(c *gin.Context) {
 
 func (h *AgentHandler) runAICaseConsolidation(
 	ctx context.Context,
-	cfg *config.Config,
+	candidates []assessmentCandidateConfig,
 	t *deepassessment.Task,
 	eligible []*database.Vulnerability,
 	actor string,
@@ -322,10 +321,27 @@ func (h *AgentHandler) runAICaseConsolidation(
 3. 归并生成或更新 case_id 后，调用 get_finding_case 确认当前 report_version，再调用 update_finding_case_report 写入完整统一报告（包含：概述、影响、前置条件、完整复现步骤、证据与 PoC、共同根因分析、统一修复建议；severity 基于已验证影响定级）。
 4. 最后必须调用 complete_finding_case_review 提交每条漏洞的 verdict（merged 或 independent）、reason、root_cause_evidence 及整体 summary。`
 
-	_, err := multiagent.RunNativeControl(ctx, cfg, t.ID+"/consolidate/"+uuid.NewString(), prompt, agentruntime.NativeWorkflow{
-		Context:        contextBlock,
-		CompletionTool: completionTool,
-	}, defs, execute, nil)
+	var res *agentruntime.Result
+	var err error
+	for idx, cand := range candidates {
+		submitted = false
+		candCtx, candCancel := context.WithCancel(ctx)
+		res, err = multiagent.RunNativeControl(candCtx, cand.cfg, t.ID+"/consolidate/"+uuid.NewString(), prompt, agentruntime.NativeWorkflow{
+			Context:        contextBlock,
+			CompletionTool: completionTool,
+		}, defs, execute, nil)
+		candCancel()
+		resErr, resResp := "", ""
+		if res != nil {
+			resErr, resResp = res.Error, res.Response
+		}
+		cause := assessmentCandidateFailureCause(err, resErr, resResp, submitted)
+		if cause != nil && idx+1 < len(candidates) && shouldFailoverAssessmentCandidate(cause) && ctx.Err() == nil {
+			h.deepAssessmentRuntime.recordFailoverEvent(t.ID, "consolidate", cand.channel, candidates[idx+1].channel, cause)
+			continue
+		}
+		break
+	}
 	if err != nil {
 		return mergedCases, "", err
 	}

@@ -45,7 +45,11 @@ func (u AIChannelUpdate) merge(cfg *config.Config) (*config.AIConfig, error) {
 			return nil, fmt.Errorf("请先将其他通道设为默认，再删除此通道")
 		}
 		for _, fallback := range cfg.MultiAgent.Runtime.ModelFailoverChannels {
-			if strings.TrimSpace(fallback) != "" && config.NormalizeAIChannelID(fallback) == config.NormalizeAIChannelID(id) {
+			fb := strings.TrimSpace(fallback)
+			if fb == "" {
+				continue
+			}
+			if _, resolvedID, ok := ai.ResolveChannel(fb); (ok && resolvedID == id) || strings.EqualFold(fb, id) {
 				return nil, fmt.Errorf("此通道已用于模型故障切换，请先将它从 model_failover_channels 中移除")
 			}
 		}

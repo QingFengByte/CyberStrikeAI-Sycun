@@ -5,7 +5,7 @@ import { useEffect, useId, useState } from 'react';
 import { Banner, Button, Collapse, Input, Select, Space, Tag, Typography } from '@douyinfe/semi-ui';
 import { api } from '../../../lib/http';
 import { useT } from '../../../lib/i18n';
-import { modelChannelOptions, normalizeModelChannelId, selectedModelChannelName } from '../../../lib/model-channel';
+import { modelChannelName, modelChannelOptions, normalizeModelChannelId, selectedModelChannelName } from '../../../lib/model-channel';
 import { ErrorBanner, KeyValueList, SectionCard, confirmAction, toastSuccess } from '../../../components/ui';
 import { Hint } from './common';
 
@@ -263,11 +263,22 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
     const [applyPending, setApplyPending] = useState(false);
     const locked = !canWrite || saving || busy === 'list' || busy === 'delete';
     const visionChannelId = normalizeModelChannelId(config.vision?.channel_id);
+    const savedFailoverList = Array.isArray(config.multi_agent?.model_failover_channels)
+        ? config.multi_agent.model_failover_channels.map(item => String(item || '').trim()).filter(Boolean)
+        : [];
+    const channelInFailover = !legacy && savedFailoverList.some(item => {
+        const lower = item.toLowerCase();
+        if (lower === channelId.toLowerCase() || normalizeModelChannelId(item) === normalizeModelChannelId(channelId)) return true;
+        const chName = String(channels[channelId]?.name || '').trim().toLowerCase();
+        return Boolean(chName && chName === lower);
+    });
     const deleteHint = channelIds.length <= 1 || legacy ? t('settingsProbe.keepOneChannel')
         : channelId === defaultId ? t('settingsProbe.changeDefaultFirst')
-            : (visionChannelId && visionChannelId === normalizeModelChannelId(channelId))
-                ? t('settingsProbe.visionChannelInUse', null, '此通道已用于视觉分析，请先在视觉分析中切换其他通道')
-                : '';
+            : channelInFailover
+                ? t('settingsProbe.failoverChannelInUse', null, '此通道已用于模型故障切换，请先从下方备用模型链中移除')
+                : (visionChannelId && visionChannelId === normalizeModelChannelId(channelId))
+                    ? t('settingsProbe.visionChannelInUse', null, '此通道已用于视觉分析，请先在视觉分析中切换其他通道')
+                    : '';
     const channelOptions = legacy
         ? [{ value: MAIN_CHANNEL, label: t('settingsProbe.mainChannel', null, '主模型通道') }]
         : modelChannelOptions(Object.entries(channels));
@@ -475,6 +486,106 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
         max_completion_tokens: numberValue(form.max_completion_tokens),
         context_profile: form.context_profile
     });
+
+    // Global Pi model failover chain (multi_agent.runtime.model_failover_channels & model_failover_max_retries).
+    const failoverChannelsLabelId = useId();
+    const failoverMaxRetriesLabelId = useId();
+    const failoverBaselineMaxRetries = String(Math.max(0, Number(config.multi_agent?.model_failover_max_retries) || 0));
+    const [failoverDraftChannels, setFailoverDraftChannels] = useState(null);
+    const [failoverDraftMaxRetries, setFailoverDraftMaxRetries] = useState(null);
+    const [failoverSaving, setFailoverSaving] = useState(false);
+    const [failoverSaveError, setFailoverSaveError] = useState(null);
+    const [failoverApplyPending, setFailoverApplyPending] = useState(false);
+    const savedFailoverSignature = savedFailoverList.join('\n');
+    useEffect(() => {
+        setFailoverDraftChannels(null);
+        setFailoverDraftMaxRetries(null);
+    }, [savedFailoverSignature, failoverBaselineMaxRetries]);
+    const failoverChannelsValue = failoverDraftChannels ?? savedFailoverList;
+    const failoverMaxRetriesValue = failoverDraftMaxRetries ?? failoverBaselineMaxRetries;
+    const failoverDirty = (failoverDraftChannels !== null && failoverDraftChannels.join('\n') !== savedFailoverSignature)
+        || (failoverDraftMaxRetries !== null && failoverDraftMaxRetries !== failoverBaselineMaxRetries);
+    const failoverLocked = !canWrite || failoverSaving;
+    const failoverOptionMap = new Map((legacy ? [] : channelOptions).map(opt => [opt.value, opt]));
+    for (const rawId of failoverChannelsValue) {
+        if (!failoverOptionMap.has(rawId)) {
+            const matched = Object.entries(channels).find(([id, ch]) => (
+                id.toLowerCase() === rawId.toLowerCase()
+                || String(ch?.name || '').trim().toLowerCase() === rawId.toLowerCase()
+            ));
+            failoverOptionMap.set(rawId, {
+                value: rawId,
+                label: matched ? `${modelChannelName(matched[0], matched[1])} (${rawId})` : rawId
+            });
+        }
+    }
+    const failoverSelectOptions = [...failoverOptionMap.values()];
+    const failoverSummary = savedFailoverList.length > 0
+        ? savedFailoverList.map(id => {
+            if (Object.hasOwn(channels, id)) return modelChannelName(id, channels[id]);
+            const byName = Object.entries(channels).find(([k, ch]) => (
+                k.toLowerCase() === id.toLowerCase() || String(ch?.name || '').trim().toLowerCase() === id.toLowerCase()
+            ));
+            return byName ? modelChannelName(byName[0], byName[1]) : id;
+        }).join(' → ')
+        : t('common.disabled', null, '未启用');
+
+    const discardFailoverDraft = () => {
+        setFailoverDraftChannels(null);
+        setFailoverDraftMaxRetries(null);
+        if (!failoverApplyPending) setFailoverSaveError(null);
+    };
+
+    const applyFailover = async message => {
+        try {
+            await api.post('/config/apply');
+            setFailoverApplyPending(false);
+            toastSuccess(message);
+        } catch (error) {
+            setFailoverApplyPending(true);
+            setFailoverSaveError(error);
+        }
+    };
+
+    const saveFailover = async () => {
+        if (failoverLocked || saving || !!busy || !failoverDirty) return;
+        const trimmedMax = String(failoverMaxRetriesValue).trim();
+        if (!/^\d*$/.test(trimmedMax) || !Number.isSafeInteger(Number(trimmedMax || '0'))) {
+            setFailoverSaveError(new Error(t('settingsProbe.invalidLimit', {
+                field: t('settingsBasic.piModelFailoverMaxRetries', null, 'Pi 模型 Failover 最大切换次数')
+            }, '请输入非负整数')));
+            return;
+        }
+        setFailoverSaveError(null);
+        setFailoverSaving(true);
+        try {
+            await api.put('/config', {
+                multi_agent: {
+                    model_failover_channels: failoverChannelsValue,
+                    model_failover_max_retries: Number(trimmedMax || '0')
+                }
+            });
+            setFailoverDraftChannels(null);
+            setFailoverDraftMaxRetries(null);
+            await applyFailover(t('settingsProbe.failoverSaved', null, '备用模型故障切换链已保存'));
+            await reloadConfig({ silent: true });
+        } catch (error) {
+            setFailoverSaveError(error);
+        } finally {
+            setFailoverSaving(false);
+        }
+    };
+
+    const retryFailoverApply = async () => {
+        if (failoverLocked || saving || !!busy || !failoverApplyPending) return;
+        setFailoverSaving(true);
+        setFailoverSaveError(null);
+        try {
+            await applyFailover(t('settings.apply.applySuccess', null, '配置已成功应用'));
+        } finally {
+            setFailoverSaving(false);
+        }
+    };
 
     // Audit model configuration and connection probe (hitl.audit_backend + hitl.audit_model).
     const auditBackendLabelId = useId();
@@ -813,6 +924,99 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
             )}
 
             <Collapse className="settings-audit-model">
+                <Collapse.Panel itemKey="failover-models" header={(
+                    <Space wrap spacing={8}>
+                        <Text strong>{t('settingsBasic.piModelFailoverChannels', null, '备用模型故障切换链')}</Text>
+                        <Text type="tertiary" size="small">{failoverSummary}</Text>
+                        {failoverDirty && (
+                            <Tag size="small" color="amber">{t('settings.unsaved', null, '有未保存修改')}</Tag>
+                        )}
+                    </Space>
+                )}>
+                    <div className="settings-probe-card">
+                        <Hint>
+                            {t(
+                                'settingsBasic.piModelFailoverChannelsHint',
+                                null,
+                                '当当前模型通道发生配额耗尽、鉴权异常、风控拒答或连续重试失败时，按所选顺序自动切换至备用通道。支持同模型不同 API Key 的多账号容灾。'
+                            )}
+                        </Hint>
+                        <div className="settings-probe-inline">
+                            <div className="settings-field settings-field-wide">
+                                <Text id={failoverChannelsLabelId} type="tertiary" size="small">
+                                    {t('settingsBasic.piModelFailoverChannels', null, 'Pi 模型 Failover 备用通道')}
+                                </Text>
+                                <Select
+                                    multiple
+                                    filter
+                                    value={failoverChannelsValue}
+                                    onChange={values => {
+                                        if (!failoverApplyPending) setFailoverSaveError(null);
+                                        setFailoverDraftChannels(Array.isArray(values) ? values : []);
+                                    }}
+                                    optionList={failoverSelectOptions}
+                                    aria-labelledby={failoverChannelsLabelId}
+                                    placeholder={t('settingsProbe.failoverSelectPlaceholder', null, '按切换优先级依次选择已保存的备用 AI 通道')}
+                                    disabled={failoverLocked || legacy}
+                                    style={{ width: '100%' }}
+                                />
+                            </div>
+                            <label className="settings-field">
+                                <Text id={failoverMaxRetriesLabelId} type="tertiary" size="small">
+                                    {t('settingsBasic.piModelFailoverMaxRetries', null, 'Pi 模型 Failover 最大切换次数')}
+                                </Text>
+                                <Input
+                                    aria-labelledby={failoverMaxRetriesLabelId}
+                                    value={failoverMaxRetriesValue}
+                                    onChange={value => {
+                                        if (!failoverApplyPending) setFailoverSaveError(null);
+                                        setFailoverDraftMaxRetries(value);
+                                    }}
+                                    inputMode="numeric"
+                                    readOnly={failoverLocked}
+                                    placeholder="0"
+                                />
+                            </label>
+                        </div>
+                        <Hint>
+                            {t('settingsBasic.piModelFailoverMaxRetriesHint', null, '0 表示尝试全部已配置备用通道；大于 0 时限制最多切换几个通道。')}
+                        </Hint>
+                        {(failoverApplyPending || failoverSaveError) && (
+                            <div className="settings-channel-notices">
+                                {failoverApplyPending && (
+                                    <Banner type="warning" bordered closeIcon={null} description={(
+                                        <Space wrap>
+                                            {t('settingsProbe.failoverSavedApplyFailed', null, '备用模型配置已保存，但应用失败。')}
+                                            <Button size="small" disabled={failoverLocked || saving || !!busy} onClick={retryFailoverApply}>
+                                                {t('settingsProbe.retryApply', null, '重试应用')}
+                                            </Button>
+                                        </Space>
+                                    )} />
+                                )}
+                                <ErrorBanner error={failoverSaveError} />
+                            </div>
+                        )}
+                        {canWrite && (
+                            <Space wrap>
+                                <Button
+                                    size="small"
+                                    theme="solid"
+                                    type="primary"
+                                    loading={failoverSaving}
+                                    disabled={!failoverDirty || saving || !!busy}
+                                    onClick={saveFailover}
+                                >
+                                    {t('settingsProbe.saveFailover', null, '保存备用通道链')}
+                                </Button>
+                                {failoverDirty && (
+                                    <Button size="small" disabled={failoverSaving} onClick={discardFailoverDraft}>
+                                        {t('toolGuard.reset', null, '撤销修改')}
+                                    </Button>
+                                )}
+                            </Space>
+                        )}
+                    </div>
+                </Collapse.Panel>
                 <Collapse.Panel itemKey="audit-model" header={(
                     <Space wrap spacing={8}>
                         <Text strong>{t('settingsProbe.auditModelTitle', null, '审计模型')}</Text>

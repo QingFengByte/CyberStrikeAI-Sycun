@@ -428,6 +428,55 @@ test.describe('model channel editing', () => {
         await expect(panel.getByText('未检测到上下文窗口，请手动填写', { exact: true })).toBeVisible();
         await expect(panel.getByText('连接成功', { exact: true })).toHaveCount(0);
     });
+
+    test('configures model failover channel chain and protects active failover channels from deletion', async ({ page, mockApi }) => {
+        const config = {
+            ...modelConfig(),
+            multi_agent: {
+                enabled: true,
+                model_failover_channels: [],
+                model_failover_max_retries: 0
+            }
+        };
+        config.ai.channels['qwen-max'].name = '备用通道';
+        mockApi.respond('GET', '/api/config', () => ({ json: config }));
+        mockApi.respond('PUT', '/api/config', ({ body }) => {
+            if (body.multi_agent) {
+                config.multi_agent = {
+                    ...config.multi_agent,
+                    ...body.multi_agent
+                };
+            }
+            return { json: {} };
+        });
+        mockApi.respond('POST', '/api/config/apply', { json: {} });
+
+        await page.goto('/static/app/#/settings?section=models');
+        const panel = (await ready(page)).locator('.settings-channel-panel');
+
+        // Expand failover collapse panel and select backup channel
+        await panel.getByText('Pi 模型 Failover 备用通道').first().click();
+        const failoverSelect = panel.getByRole('combobox', { name: 'Pi 模型 Failover 备用通道' });
+        await failoverSelect.click();
+        await page.getByRole('option', { name: '备用通道' }).click();
+        await page.keyboard.press('Escape');
+        await panel.getByLabel('Pi 模型 Failover 最大切换次数').fill('2');
+        await panel.getByRole('button', { name: '保存备用通道链', exact: true }).click();
+
+        expect(mockApi.calls('PUT', '/api/config')[0].body).toEqual({
+            multi_agent: {
+                model_failover_channels: ['qwen-max'],
+                model_failover_max_retries: 2
+            }
+        });
+        expect(config.multi_agent.enabled).toBe(true);
+
+        // Selecting qwen-max now shows delete disabled because it is in the failover chain
+        const channel = panel.getByRole('combobox', { name: '通道', exact: true });
+        await channel.click();
+        await page.getByRole('option', { name: '备用通道' }).click();
+        await expect(panel.getByRole('button', { name: '删除通道', exact: true })).toBeDisabled();
+    });
 });
 
 test('model configuration remains readable with view permission', async ({ page, mockApi }) => {

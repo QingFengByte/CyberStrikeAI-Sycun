@@ -446,7 +446,7 @@ type MultiAgentPublic struct {
 	PlanExecuteLoopMaxIterations          int      `json:"plan_execute_loop_max_iterations"`
 	ModelRetryMaxRetries                  int      `json:"model_retry_max_retries"`
 	ModelRetryMaxBackoffSec               int      `json:"model_retry_max_backoff_sec"`
-	ModelFailoverChannels                 []string `json:"model_failover_channels,omitempty"`
+	ModelFailoverChannels                 []string `json:"model_failover_channels"`
 	ModelFailoverMaxRetries               int      `json:"model_failover_max_retries"`
 	ToolSearchAlwaysVisibleTools          []string `json:"tool_search_always_visible_tools,omitempty"`
 	ToolSearchAlwaysVisibleEffectiveTools []string `json:"tool_search_always_visible_effective_tools,omitempty"`
@@ -487,16 +487,26 @@ func NormalizeMultiAgentOrchestration(s string) string {
 	}
 }
 
-// MultiAgentAPIUpdate 设置页/API 仅更新多代理标量字段；写入 YAML 时不覆盖 sub_agents 等块。
-type MultiAgentAPIUpdate struct {
-	Enabled                      bool      `json:"enabled"`
-	RobotDefaultAgentMode        string    `json:"robot_default_agent_mode,omitempty"`
-	BatchUseMultiAgent           bool      `json:"batch_use_multi_agent"`
-	PlanExecuteLoopMaxIterations *int      `json:"plan_execute_loop_max_iterations,omitempty"`
+// MultiAgentRuntimeAPIUpdate 兼容用户在基础配置 YAML 编辑器中按 config.yaml 层级书写 multi_agent.runtime.*。
+type MultiAgentRuntimeAPIUpdate struct {
 	ModelRetryMaxRetries         *int      `json:"model_retry_max_retries,omitempty"`
 	ModelRetryMaxBackoffSec      *int      `json:"model_retry_max_backoff_sec,omitempty"`
 	ModelFailoverChannels        *[]string `json:"model_failover_channels,omitempty"`
 	ModelFailoverMaxRetries      *int      `json:"model_failover_max_retries,omitempty"`
+	ToolSearchAlwaysVisibleTools *[]string `json:"tool_search_always_visible_tools,omitempty"`
+}
+
+// MultiAgentAPIUpdate 设置页/API 仅更新多代理标量字段；写入 YAML 时不覆盖 sub_agents 等块。
+type MultiAgentAPIUpdate struct {
+	Enabled                      *bool                       `json:"enabled,omitempty"`
+	RobotDefaultAgentMode        *string                     `json:"robot_default_agent_mode,omitempty"`
+	BatchUseMultiAgent           *bool                       `json:"batch_use_multi_agent,omitempty"`
+	PlanExecuteLoopMaxIterations *int                        `json:"plan_execute_loop_max_iterations,omitempty"`
+	ModelRetryMaxRetries         *int                        `json:"model_retry_max_retries,omitempty"`
+	ModelRetryMaxBackoffSec      *int                        `json:"model_retry_max_backoff_sec,omitempty"`
+	ModelFailoverChannels        *[]string                   `json:"model_failover_channels,omitempty"`
+	ModelFailoverMaxRetries      *int                        `json:"model_failover_max_retries,omitempty"`
+	Runtime                      *MultiAgentRuntimeAPIUpdate `json:"runtime,omitempty"`
 	// 指针区分「JSON 未传该字段」与「传空数组要清空」；省略时不应覆盖 YAML 中的常驻工具白名单。
 	ToolSearchAlwaysVisibleTools *[]string `json:"tool_search_always_visible_tools,omitempty"`
 }
@@ -848,7 +858,7 @@ func AIChannelFromOpenAI(id, name string, oa OpenAIConfig) AIChannelConfig {
 	}
 }
 
-func NormalizeAIChannelID(s string) string {
+func slugAIChannelID(s string) string {
 	id := strings.ToLower(strings.TrimSpace(s))
 	id = strings.ReplaceAll(id, "_", "-")
 	var b strings.Builder
@@ -865,7 +875,11 @@ func NormalizeAIChannelID(s string) string {
 			lastDash = true
 		}
 	}
-	out := strings.Trim(b.String(), "-")
+	return strings.Trim(b.String(), "-")
+}
+
+func NormalizeAIChannelID(s string) string {
+	out := slugAIChannelID(s)
 	if out == "" {
 		return "default"
 	}
@@ -887,19 +901,67 @@ func (c *AIConfig) EnsureDefaultFromOpenAI(openAI OpenAIConfig) {
 }
 
 func (c AIConfig) ResolveChannel(channelID string) (OpenAIConfig, string, bool) {
-	id := NormalizeAIChannelID(channelID)
-	if strings.TrimSpace(channelID) == "" {
-		id = NormalizeAIChannelID(c.DefaultChannel)
+	trimmed := strings.TrimSpace(channelID)
+	if trimmed == "" {
+		id := NormalizeAIChannelID(c.DefaultChannel)
+		if id == "" {
+			id = "default"
+		}
+		if c.Channels != nil {
+			if ch, ok := c.Channels[id]; ok {
+				return ch.ToOpenAIConfig(), id, true
+			}
+			for key, ch := range c.Channels {
+				if slugAIChannelID(key) == id {
+					return ch.ToOpenAIConfig(), key, true
+				}
+			}
+		}
+		return OpenAIConfig{}, id, false
 	}
-	if id == "" {
-		id = "default"
-	}
+
 	if c.Channels != nil {
-		if ch, ok := c.Channels[id]; ok {
-			return ch.ToOpenAIConfig(), id, true
+		if ch, ok := c.Channels[trimmed]; ok {
+			return ch.ToOpenAIConfig(), trimmed, true
+		}
+		for key, ch := range c.Channels {
+			if strings.EqualFold(key, trimmed) {
+				return ch.ToOpenAIConfig(), key, true
+			}
+		}
+		if slug := slugAIChannelID(trimmed); slug != "" {
+			if ch, ok := c.Channels[slug]; ok {
+				return ch.ToOpenAIConfig(), slug, true
+			}
+			for key, ch := range c.Channels {
+				if slugAIChannelID(key) == slug {
+					return ch.ToOpenAIConfig(), key, true
+				}
+			}
+		}
+		// Fallback to unique channel display name so users writing name (e.g. "备用模型")
+		// in model_failover_channels or fallback_models resolve the intended channel
+		// instead of collapsing non-ASCII names into "default".
+		var matchedKey string
+		var matchedCh AIChannelConfig
+		matches := 0
+		for key, ch := range c.Channels {
+			if name := strings.TrimSpace(ch.Name); name != "" && strings.EqualFold(name, trimmed) {
+				matchedKey = key
+				matchedCh = ch
+				matches++
+			}
+		}
+		if matches == 1 {
+			return matchedCh.ToOpenAIConfig(), matchedKey, true
 		}
 	}
-	return OpenAIConfig{}, id, false
+
+	outID := slugAIChannelID(trimmed)
+	if outID == "" {
+		outID = trimmed
+	}
+	return OpenAIConfig{}, outID, false
 }
 
 func (c *Config) ResolveAIChannel(channelID string) (OpenAIConfig, string, bool) {
@@ -909,7 +971,16 @@ func (c *Config) ResolveAIChannel(channelID string) (OpenAIConfig, string, bool)
 	if oa, id, ok := c.AI.ResolveChannel(channelID); ok {
 		return oa, id, true
 	}
-	return c.OpenAI, NormalizeAIChannelID(channelID), strings.TrimSpace(c.OpenAI.Model) != "" || strings.TrimSpace(c.OpenAI.BaseURL) != ""
+	trimmed := strings.TrimSpace(channelID)
+	hasLegacyOpenAI := strings.TrimSpace(c.OpenAI.Model) != "" || strings.TrimSpace(c.OpenAI.BaseURL) != ""
+	if trimmed == "" || (len(c.AI.Channels) == 0 && strings.EqualFold(trimmed, "default")) {
+		return c.OpenAI, NormalizeAIChannelID(channelID), hasLegacyOpenAI
+	}
+	outID := slugAIChannelID(trimmed)
+	if outID == "" {
+		outID = trimmed
+	}
+	return OpenAIConfig{}, outID, false
 }
 
 func (c *Config) ApplyDefaultAIChannel() {

@@ -28,9 +28,12 @@ type DraftOptions struct {
 }
 
 type DraftRequest struct {
-	Prompt         string       `json:"prompt"`
-	Options        DraftOptions `json:"options"`
-	AvailableTools []DraftTool  `json:"available_tools,omitempty"`
+	Prompt           string                `json:"prompt"`
+	Options          DraftOptions          `json:"options"`
+	AvailableTools   []DraftTool           `json:"available_tools,omitempty"`
+	FallbackChannels []config.OpenAIConfig `json:"-"`
+	RetryMax         int                   `json:"-"`
+	RetryMaxDelaySec int                   `json:"-"`
 }
 
 type DraftMeta struct {
@@ -303,11 +306,20 @@ func GenerateDraftFromLLMWithRuntime(ctx context.Context, runtime config.AgentRu
 	userPrompt := fmt.Sprintf("用户需求：%s\n\n选项：%+v\n\n可用工具 JSON：%s", prompt, req.Options, string(toolJSON))
 	extraFields := draftRequestExtraFields(oa)
 	oa.Reasoning.Mode = "off"
+	var fallbacks []config.OpenAIConfig
+	for _, fb := range req.FallbackChannels {
+		fbCopy := fb
+		fbCopy.Reasoning.Mode = "off"
+		fallbacks = append(fallbacks, fbCopy)
+	}
 	raw, err := multiagent.CompleteTextWithRuntime(callCtx, runtime, oa, multiagent.SingleShot{
-		SystemPrompt: systemPrompt,
-		Message:      userPrompt,
-		MaxTokens:    4096,
-		ExtraFields:  extraFields,
+		SystemPrompt:     systemPrompt,
+		Message:          userPrompt,
+		MaxTokens:        4096,
+		ExtraFields:      extraFields,
+		FallbackChannels: fallbacks,
+		RetryMax:         req.RetryMax,
+		RetryMaxDelaySec: req.RetryMaxDelaySec,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("调用大模型失败: %w", err)

@@ -403,10 +403,13 @@ Shodan 官方查询语法参考：
 	defer cancel()
 
 	content, err := multiagent.CompleteTextWithRuntime(ctx, h.cfg.AgentRuntime, h.cfg.OpenAI, multiagent.SingleShot{
-		SystemPrompt: systemPrompt,
-		Message:      userPrompt,
-		MaxTokens:    12000,
-		ExtraFields:  map[string]any{"temperature": 0.1},
+		SystemPrompt:     systemPrompt,
+		Message:          userPrompt,
+		MaxTokens:        12000,
+		ExtraFields:      map[string]any{"temperature": 0.1},
+		FallbackChannels: multiagent.ResolveFailoverOpenAIChannels(h.cfg, h.cfg.OpenAI),
+		RetryMax:         h.cfg.MultiAgent.Runtime.ModelRetryMaxRetries,
+		RetryMaxDelaySec: h.cfg.MultiAgent.Runtime.ModelRetryMaxBackoffSec,
 	})
 	if err != nil {
 		// Upstream bodies and endpoints can carry credentials; keep them in the log only.

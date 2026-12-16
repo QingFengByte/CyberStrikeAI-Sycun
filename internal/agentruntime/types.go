@@ -12,6 +12,8 @@ const ProtocolVersion = 1
 const PiSDKVersion = "1.10.0"
 
 type Model struct {
+	ChannelID       string            `json:"channelId,omitempty"`
+	ChannelName     string            `json:"channelName,omitempty"`
 	Provider        string            `json:"provider"`
 	API             string            `json:"api,omitempty"`
 	ID              string            `json:"id"`

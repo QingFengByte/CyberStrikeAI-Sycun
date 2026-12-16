@@ -320,16 +320,18 @@ func (r *deepAssessmentRuntime) generate(ctx context.Context, t *deepassessment.
 		if metricsErr != nil {
 			return metricsErr
 		}
+		resErr, resResp := "", ""
+		if result != nil {
+			resErr, resResp = result.Error, result.Response
+		}
+		cause := assessmentCandidateFailureCause(err, resErr, resResp, submitted)
 		if submitted {
 			r.yieldedControl.Delete(yieldKey)
-		} else if result != nil && result.Status == "yielded" && t.RetryCount < 2 {
+		} else if cause == nil && result != nil && result.Status == "yielded" && t.RetryCount < 2 {
 			r.yieldedControl.Store(yieldKey, storageKey)
 		}
-		cause := err
-		if cause == nil && result != nil && result.Error != "" && !submitted {
-			cause = errors.New(result.Error)
-		}
 		if cause != nil && idx+1 < len(candidates) && shouldFailoverAssessmentCandidate(cause) && ctx.Err() == nil {
+			r.yieldedControl.Delete(yieldKey)
 			r.recordFailoverEvent(t.ID, phase, cand.channel, candidates[idx+1].channel, cause)
 			continue
 		}
@@ -500,9 +502,9 @@ func (r *deepAssessmentRuntime) AutoLinkAcceptance(ctx context.Context, t *deepa
 	}
 	evidence, evErr := r.reviewEvidence(t)
 	if evErr == nil && r.snapshot != nil {
-		if cfg, cfgErr := r.configuration(t); cfgErr == nil && (strings.TrimSpace(cfg.OpenAI.Model) != "" || strings.TrimSpace(cfg.OpenAI.BaseURL) != "") {
+		if candidates, cfgErr := r.candidateConfigurations(t); cfgErr == nil && len(candidates) > 0 && (strings.TrimSpace(candidates[0].cfg.OpenAI.Model) != "" || strings.TrimSpace(candidates[0].cfg.OpenAI.BaseURL) != "") {
 			var decision acceptanceAutoLinkDecision
-			llmErr := r.runAutoLinkControl(ctx, cfg, t, evidence, &decision)
+			llmErr := r.runAutoLinkControl(ctx, candidates, t, evidence, &decision)
 			if llmErr == nil {
 				if err := ctx.Err(); err != nil {
 					return 0, 0, err
@@ -556,7 +558,7 @@ func autoLinkControlTools() []agentruntime.Tool {
 	return append(defs, assessmentGraphTools()...)
 }
 
-func (r *deepAssessmentRuntime) runAutoLinkControl(ctx context.Context, cfg *config.Config, t *deepassessment.Task, evidence string, out *acceptanceAutoLinkDecision) error {
+func (r *deepAssessmentRuntime) runAutoLinkControl(ctx context.Context, candidates []assessmentCandidateConfig, t *deepassessment.Task, evidence string, out *acceptanceAutoLinkDecision) error {
 	ctx = multiagent.WithControlLimits(ctx, multiagent.ControlLimits{
 		IdleTimeout:    90 * time.Second,
 		MaxDuration:    6 * time.Minute,
@@ -594,7 +596,23 @@ func (r *deepAssessmentRuntime) runAutoLinkControl(ctx context.Context, cfg *con
 		return agentruntime.ToolResult{Content: "Acceptance links recorded.", StructuredContent: call.Arguments, Terminate: true}, nil
 	}
 	prompt := "你是验收证据整理器。对照每条验收项，从已有 observed 事实与成功原始工具回执中找出真正能够支撑该验收项的证据，调用 submit_acceptance_links 提交关联（参数：{\"acceptance\":[{\"criterion\":1,\"fact_ids\":[\"fact:...\"],\"receipt_ids\":[\"...\"]}]}）。尚未被真实证据证实的验收项不要编造关联，人工已锁定的项无需处理。"
-	_, err = multiagent.RunNativeControl(ctx, cfg, t.ID+"/autolink/"+uuid.NewString(), prompt, agentruntime.NativeWorkflow{Context: workingContext + "\n" + evidence, CompletionTool: toolName}, defs, execute, nil)
+	var result *agentruntime.Result
+	for idx, cand := range candidates {
+		submitted = false
+		candCtx, candCancel := context.WithCancel(ctx)
+		result, err = multiagent.RunNativeControl(candCtx, cand.cfg, t.ID+"/autolink/"+uuid.NewString(), prompt, agentruntime.NativeWorkflow{Context: workingContext + "\n" + evidence, CompletionTool: toolName}, defs, execute, nil)
+		candCancel()
+		resErr, resResp := "", ""
+		if result != nil {
+			resErr, resResp = result.Error, result.Response
+		}
+		cause := assessmentCandidateFailureCause(err, resErr, resResp, submitted)
+		if cause != nil && idx+1 < len(candidates) && shouldFailoverAssessmentCandidate(cause) && ctx.Err() == nil {
+			r.recordFailoverEvent(t.ID, "autolink", cand.channel, candidates[idx+1].channel, cause)
+			continue
+		}
+		break
+	}
 	if err != nil {
 		return err
 	}
@@ -1115,9 +1133,29 @@ func (r *deepAssessmentRuntime) Run(ctx context.Context, t *deepassessment.Task,
 	var res *multiagent.RunResult
 	var runErr error
 	for idx, cand := range candidates {
-		res, runErr = multiagent.RunSingleAgent(runCtx, cand.cfg, &cand.cfg.MultiAgent, h.agent, h.db, h.logger, conv.ID, t.ProjectID, message, nil, roleTools, progress, nil, h.agentSessionContextBlock(conv.ID)+"\n"+contract)
-		if runErr != nil && idx+1 < len(candidates) && shouldFailoverAssessmentCandidate(runErr) && runCtx.Err() == nil {
-			r.recordFailoverEvent(t.ID, step.ID, cand.channel, candidates[idx+1].channel, runErr)
+		candMessage := message
+		if idx > 0 && (resumeRequired || observed.Load()) {
+			candMessage = "Continue executing this bounded assessment step from the latest recorded state and tool observations. Do not repeat already completed probes; persist verified findings and call assessment_result when done."
+		}
+		res, runErr = multiagent.RunSingleAgent(runCtx, cand.cfg, &cand.cfg.MultiAgent, h.agent, h.db, h.logger, conv.ID, t.ProjectID, candMessage, nil, roleTools, progress, nil, h.agentSessionContextBlock(conv.ID)+"\n"+contract)
+		resultMu.Lock()
+		hasSubmitted := submitted != nil
+		resultMu.Unlock()
+		resResp := ""
+		if res != nil {
+			resResp = res.Response
+			if res.Status == "yielded" {
+				hasSubmitted = true
+			}
+		}
+		cause := assessmentCandidateFailureCause(runErr, "", resResp, hasSubmitted)
+		if cause != nil && idx+1 < len(candidates) && shouldFailoverAssessmentCandidate(cause) && runCtx.Err() == nil {
+			r.recordFailoverEvent(t.ID, step.ID, cand.channel, candidates[idx+1].channel, cause)
+			// Isolate clean Pi session if no prior segment or tool observations exist,
+			// preventing primary refusal turns or duplicate user prompts from polluting backup.
+			if !resumeRequired && !observed.Load() && h.db != nil {
+				_, _ = h.db.Exec(`UPDATE conversations SET pi_session_revision = COALESCE(pi_session_revision, 0) + 1 WHERE id = ?`, conv.ID)
+			}
 			continue
 		}
 		break

@@ -700,3 +700,59 @@ func TestVersionWritePreservesConfigSymlink(t *testing.T) {
 		t.Fatal("version removal changed original settings")
 	}
 }
+
+func TestResolveAIChannelRejectsMissingExplicitIDAndResolvesUniqueDisplayName(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{
+		OpenAI: OpenAIConfig{
+			Provider: "openai",
+			BaseURL:  "https://primary.example/v1",
+			APIKey:   "primary-key",
+			Model:    "primary-model",
+		},
+		AI: AIConfig{
+			DefaultChannel: "default",
+			Channels: map[string]AIChannelConfig{
+				"default": {
+					Name:     "默认主模型",
+					Provider: "openai",
+					BaseURL:  "https://primary.example/v1",
+					APIKey:   "primary-key",
+					Model:    "primary-model",
+				},
+				"channel-1": {
+					Name:     "备用模型",
+					Provider: "openai",
+					BaseURL:  "https://backup.example/v1",
+					APIKey:   "backup-key",
+					Model:    "backup-model",
+				},
+			},
+		},
+	}
+
+	// Missing explicit channel ID must NOT silently fall back to cfg.OpenAI (ok=true).
+	if _, _, ok := cfg.ResolveAIChannel("nonexistent-channel"); ok {
+		t.Fatal("expected ResolveAIChannel(nonexistent-channel) to return ok=false")
+	}
+	if _, _, ok := cfg.ResolveAIChannel("不存在的中文通道"); ok {
+		t.Fatal("expected ResolveAIChannel(不存在的中文通道) to return ok=false instead of collapsing to default")
+	}
+
+	// Unique display name ("备用模型") resolves cleanly to channel-1 instead of collapsing to "default".
+	oa, id, ok := cfg.ResolveAIChannel("备用模型")
+	if !ok || id != "channel-1" || oa.Model != "backup-model" || oa.APIKey != "backup-key" {
+		t.Fatalf("ResolveAIChannel(备用模型) = (%+v, %q, %v), want channel-1/backup-model", oa, id, ok)
+	}
+
+	// Empty channel ID still resolves the default channel (or legacy OpenAI when AI.Channels is empty).
+	defOA, defID, defOK := cfg.ResolveAIChannel("")
+	if !defOK || defID != "default" || defOA.Model != "primary-model" {
+		t.Fatalf("ResolveAIChannel(\"\") = (%+v, %q, %v)", defOA, defID, defOK)
+	}
+	legacy := &Config{OpenAI: OpenAIConfig{Model: "legacy-only", BaseURL: "https://legacy.example/v1"}}
+	legOA, _, legOK := legacy.ResolveAIChannel("")
+	if !legOK || legOA.Model != "legacy-only" {
+		t.Fatalf("legacy ResolveAIChannel(\"\") = (%+v, %v)", legOA, legOK)
+	}
+}
