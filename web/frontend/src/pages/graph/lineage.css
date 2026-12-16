@@ -35,7 +35,7 @@
 .dag-node-head .graph-node-icon { width: 22px; height: 22px; }
 .dag-verdict { margin-inline-start: auto; color: color-mix(in srgb,var(--graph-node-color) 75%,var(--semi-color-text-0)); text-align: end; font-size: 11px; line-height: 1.25; }
 .dag-node-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: 15px; font-weight: 550; line-height: 1.35; }
-.dag-controls { position: absolute; left: 10px; bottom: 10px; display: flex; align-items: center; gap: 2px; max-width: calc(100% - 20px);
+.dag-controls { position: absolute; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: calc(100% - 20px);
     padding: 3px; border: 1px solid var(--semi-color-border); border-radius: 7px; background: var(--semi-color-bg-1); cursor: default; }
 .dag-controls button { border: 0; background: transparent; color: var(--semi-color-text-0); border-radius: 4px; padding: 4px 7px; font: inherit; font-size: 13px; cursor: pointer; }
 .dag-controls button:hover { background: var(--semi-color-fill-0); }

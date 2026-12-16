@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { bindGraphCardWheel, CARD_HEIGHT, CARD_WIDTH, GraphNodeCard, GraphNodeIcon, visibleGraphCards, zoomGraph } from '../../components/graph-card';
+import { toastError } from '../../components/ui';
+import { useT } from '../../lib/i18n';
+import { exportGraphImage } from '../graph/graphExport';
 import { NODE_COLORS } from './helpers';
 import { projectGraphLayout } from './fact-graph-layout';
 
@@ -143,8 +146,11 @@ function graphElements(nodes, edges, selectedId) {
 }
 
 export default function FactGraphCanvas({ nodes, edges, selectedId, onSelect, chartRef, label, errorText, typeLabel, onFitChange }) {
+    const t = useT();
     const canvas = useRef(null);
     const nodeLayer = useRef(null);
+    const exportMetaRef = useRef({ t, typeLabel, label });
+    exportMetaRef.current = { t, typeLabel, label };
     const [cards, setCards] = useState([]);
     const [preview, setPreview] = useState(null);
     const [failed, setFailed] = useState(false);
@@ -206,11 +212,56 @@ export default function FactGraphCanvas({ nodes, edges, selectedId, onSelect, ch
                     setPreview(previous => previous?.id === id ? null : previous);
                 }
             };
+            const exportImage = async (format = 'png', filename = 'project-fact-graph') => {
+                const { t: tr, typeLabel: kindOf, label: ariaLabel } = exportMetaRef.current;
+                try {
+                    const byId = new Map(nodes.map(n => [n.id, n]));
+                    const exportNodes = [];
+                    cy.nodes(':visible').forEach(cyNode => {
+                        const raw = byId.get(cyNode.id());
+                        if (!raw) return;
+                        const pos = cyNode.position();
+                        const { key, title } = nodeText(raw);
+                        exportNodes.push({
+                            id: raw.id,
+                            x: pos.x - CARD_WIDTH / 2,
+                            y: pos.y - CARD_HEIGHT / 2,
+                            width: CARD_WIDTH,
+                            height: CARD_HEIGHT,
+                            category: kindOf(raw.type || 'note'),
+                            title,
+                            subkey: key,
+                            color: NODE_COLORS[raw.type] || NODE_COLORS.missing,
+                            selected: raw.id === selectedId,
+                            anchor: raw.type === 'target'
+                        });
+                    });
+                    const exportEdges = edges.map(edge => ({
+                        source: edge.source,
+                        target: edge.target,
+                        label: edge.type ? tr(`graph.relations.${edge.type}`, null, edge.type) : '',
+                        tone: edge.type === 'links_vuln' ? 'result' : undefined,
+                        dashed: edge.confidence === 'tentative',
+                        active: Boolean(selectedId && (edge.source === selectedId || edge.target === selectedId))
+                    }));
+                    await exportGraphImage({
+                        nodes: exportNodes,
+                        edges: exportEdges,
+                        filename,
+                        format,
+                        label: ariaLabel || tr('graph.relationshipDiagram', null, '关系图'),
+                        errorMessage: tr('graph.exportFailed', null, 'PNG 导出失败')
+                    });
+                } catch (error) {
+                    toastError(error, tr('graph.exportFailed', null, 'PNG 导出失败'));
+                }
+            };
             chartRef.current = {
                 fit: () => fit(),
                 overview: () => fit('overview'),
                 zoom: factor => zoomGraph(cy, factor),
-                inspect
+                inspect,
+                exportImage
             };
             unbindWheel = bindGraphCardWheel(layer, cy);
             cy.on('viewport', () => {

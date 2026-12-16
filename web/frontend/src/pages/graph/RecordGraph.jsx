@@ -1,7 +1,7 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import { Button, Space } from '@douyinfe/semi-ui';
 import { layoutDag } from './dagLayout';
-import { downloadTextFile } from '../../lib/table-files';
+import { downloadSvgOrPng } from './graphExport';
 import { toastError } from '../../components/ui';
 import { useT } from '../../lib/i18n';
 
@@ -43,27 +43,14 @@ export default function RecordGraph({ nodes: inputNodes, edges: inputEdges, file
     async function download(format) {
         try {
             const xml = new XMLSerializer().serializeToString(svg.current);
-            if (format === 'svg') {
-                downloadTextFile(filename + '.svg', xml, 'image/svg+xml;charset=utf-8');
-                return;
-            }
-            const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }));
-            try {
-                const img = new Image();
-                img.src = url;
-                await img.decode();
-                const scale = Math.min(2, 8192 / Math.max(layout.width, layout.height),
-                    Math.sqrt(16000000 / (layout.width * layout.height)));
-                const canvas = document.createElement('canvas');
-                canvas.width = Math.max(1, Math.round(layout.width * scale));
-                canvas.height = Math.max(1, Math.round(layout.height * scale));
-                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-                if (!png) throw new Error('PNG 导出失败');
-                downloadTextFile(filename + '.png', png, 'image/png');
-            } finally {
-                URL.revokeObjectURL(url);
-            }
+            await downloadSvgOrPng({
+                xml,
+                width: layout.width,
+                height: layout.height,
+                filename,
+                format,
+                errorMessage: t('graph.exportFailed', null, 'PNG 导出失败')
+            });
         } catch (error) { toastError(error); }
     }
     if (!nodes.length) return <p>{t('common.noData', null, '暂无记录')}</p>;

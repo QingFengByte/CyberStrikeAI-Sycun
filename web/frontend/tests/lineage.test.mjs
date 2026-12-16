@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { installDomMutationSafety } from '../src/lib/dom-safety.js';
 import { foldDagRecords, groupDagRecords, layoutDag } from '../src/pages/graph/dagLayout.js';
+import { buildGraphSvg, cleanXmlText, wrapCardLines } from '../src/pages/graph/graphExport.js';
 import { makeLineage, readLineage } from '../src/pages/graph/lineage.js';
 
 test('historical discovered_on links retain the originating asset in the results reader', () => {
@@ -48,4 +50,114 @@ test('folding identical evidence branches preserves endpoints, states and parall
     assert.equal(folded.links.find(e => e.target === groups[0].id).count,22);
     assert.equal(folded.links.find(e => e.source === groups[0].id).count,22);
     assert.deepEqual(foldDagRecords(nodes,links,groups,new Set([groups[0].id])),{nodes,links});
+});
+
+test('localized lineage reader preserves verdict grouping while translating edge and hop labels', () => {
+    const dict = {
+        'graph.verdicts.confirmed': 'Confirmed',
+        'graph.verdicts.reported': 'Awaiting review',
+        'graph.relations.supports': 'supports',
+        'graph.viaCount': 'via {{count}}'
+    };
+    const t = (key, vars, fallback) => {
+        const raw = dict[key];
+        if (!raw) return fallback;
+        return vars ? raw.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => String(vars[k])) : raw;
+    };
+    const nodes = [
+        { id: 'step:1', kind: 'step', title: 'Inspect export' },
+        { id: 'fact:1', kind: 'fact', title: 'Sample payload' },
+        { id: 'finding:1', kind: 'finding', state: 'reported', title: 'Sensitive field exposed' }
+    ];
+    const edges = [
+        { source: 'step:1', target: 'fact:1', relation: 'produces' },
+        { source: 'fact:1', target: 'finding:1', relation: 'supports' }
+    ];
+    const lineage = makeLineage(nodes, edges, false, t);
+    assert.equal(lineage.byId.get('finding:1').status, 'Awaiting review');
+    assert.equal(lineage.byId.get('finding:1').group, '待确认');
+    const focused = readLineage(lineage, 'step:1', true, false, t);
+    assert.equal(focused.outcomes.pending, 1);
+    assert.equal(focused.links.find(l => l.indirect)?.label, 'via 1');
+});
+
+test('standalone SVG export sanitizes control characters, wraps long titles and follows dark mode', () => {
+    assert.equal(cleanXmlText('nmap\u0007\u0000scan'), 'nmapscan');
+    const wrapped = wrapCardLines('GET /api/v1/internal/admin/export-records?include_archived=true&format=json', 24, 3);
+    assert.ok(wrapped.length >= 2 && wrapped.length <= 3);
+    const { xml, width, height } = buildGraphSvg({
+        dark: true,
+        label: 'Relationship diagram',
+        nodes: [
+            { id: 'goal', x: 32, y: 32, width: 232, height: 108, category: 'Goal', title: 'Target <alpha> & "beta"\u0007', color: '#356bd8', anchor: true },
+            { id: 'step:1', x: 372, y: 32, width: 232, height: 108, category: 'Exploration intent', status: 'Confirmed', title: 'Verify auth boundary', color: '#087d80', selected: true }
+        ],
+        edges: [
+            { source: 'goal', target: 'step:1', label: 'plans', tone: 'evidence', active: true }
+        ]
+    });
+    assert.ok(width > 500 && height > 150);
+    assert.ok(xml.includes('fill="#141923"'));
+    assert.ok(xml.includes('Target &lt;alpha&gt; &amp; &quot;beta&quot;'));
+    assert.ok(!xml.includes('\u0007'));
+    assert.ok(xml.includes('marker-end="url(#csai-arrow-1)"'));
+});
+
+test('DOM mutation safety tolerates reparented or detached translated text nodes without breaking normal mutations', () => {
+    class FakeNode {
+        constructor(nodeName) {
+            this.nodeName = nodeName;
+            this.parentNode = null;
+            this.childNodes = [];
+        }
+        contains(target) {
+            for (let cur = target; cur; cur = cur.parentNode) {
+                if (cur === this) return true;
+            }
+            return false;
+        }
+        appendChild(child) {
+            if (child.parentNode) child.parentNode.removeChild(child);
+            child.parentNode = this;
+            this.childNodes.push(child);
+            return child;
+        }
+        removeChild(child) {
+            const idx = this.childNodes.indexOf(child);
+            if (idx === -1) throw new Error('NotFoundError');
+            this.childNodes.splice(idx, 1);
+            child.parentNode = null;
+            return child;
+        }
+        insertBefore(newNode, ref) {
+            if (!ref) return this.appendChild(newNode);
+            const idx = this.childNodes.indexOf(ref);
+            if (idx === -1) throw new Error('NotFoundError');
+            if (newNode.parentNode) newNode.parentNode.removeChild(newNode);
+            newNode.parentNode = this;
+            this.childNodes.splice(idx, 0, newNode);
+            return newNode;
+        }
+    }
+    const prevNode = globalThis.Node;
+    globalThis.Node = FakeNode;
+    try {
+        installDomMutationSafety();
+        const span = new FakeNode('SPAN');
+        const font = new FakeNode('FONT');
+        const wrappedText = new FakeNode('#text');
+        const detachedText = new FakeNode('#text');
+        span.appendChild(font);
+        font.appendChild(wrappedText);
+
+        const badge = new FakeNode('SMALL');
+        span.insertBefore(badge, wrappedText);
+        assert.deepEqual(span.childNodes, [badge, font]);
+
+        span.removeChild(wrappedText);
+        assert.deepEqual(span.childNodes, [badge]);
+        assert.equal(span.removeChild(detachedText), detachedText);
+    } finally {
+        globalThis.Node = prevNode;
+    }
 });

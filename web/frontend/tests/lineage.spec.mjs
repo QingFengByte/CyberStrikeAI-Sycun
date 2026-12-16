@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, PROJECT, ASSESSMENT, ready } from './fixtures.mjs';
 
 for (const project of [false, true]) {
@@ -177,5 +178,118 @@ test('deep assessment attack surface opens as an asset DAG with real asset detai
     await main.getByRole('button',{name:'资产明细',exact:true}).click();
     await expect(canvas).toHaveCount(0);
     await expect(main.getByText(asset.host,{exact:true})).toBeVisible();
+    expect(mockApi.writes()).toEqual([]);
+});
+
+test('running assessment in dark mode switches Relationship diagram <-> Main path / Execution records under DOM translation and exports PNG/SVG', async ({ page, mockApi }) => {
+    const path = '/api/deep-assessments/' + ASSESSMENT.id;
+    const runningTask = {
+        ...ASSESSMENT,
+        status: 'running',
+        rounds: 3,
+        steps: [{ id: 's1', title: 'Enumerate exposed endpoints', status: 'running' }]
+    };
+    const nodes = [
+        { id: 'goal', kind: 'goal', state: 'running', title: 'Portal assessment' },
+        { id: 'step:s1', step_id: 's1', kind: 'step', state: 'running', title: 'Enumerate exposed endpoints' },
+        { id: 'finding:f1', step_id: 's1', kind: 'finding', state: 'confirmed', title: 'Unauthenticated export endpoint' },
+        { id: 'receipt:r1', step_id: 's1', kind: 'receipt', state: 'completed', title: 'httpx\u0007probe <portal>' }
+    ];
+    const edges = [
+        { source: 'goal', target: 'step:s1', relation: 'plans' },
+        { source: 'step:s1', target: 'finding:f1', relation: 'produces' },
+        { source: 'step:s1', target: 'receipt:r1', relation: 'executes' }
+    ];
+    mockApi.respond('GET', path, { json: { task: runningTask } });
+    mockApi.respond('GET', path + '/events', { json: { events: [] } });
+    mockApi.respond('GET', path + '/progress-questions', { json: { questions: [] } });
+    mockApi.respond('GET', path + '/graph', (_, url) => ({
+        json: {
+            view: url.searchParams.get('view') || 'summary',
+            nodes,
+            edges,
+            primary_count: 3,
+            total: 3
+        }
+    }));
+
+    await page.addInitScript(() => {
+        localStorage.setItem('FAKE_PLAYWRIGHT_SEEDED', '1');
+        localStorage.setItem('csai_lang', 'en-US');
+        localStorage.setItem('cyberstrike-theme', 'dark');
+        // Simulate browser built-in page translator wrapping text nodes inside <font>
+        window.addEventListener('DOMContentLoaded', () => {
+            const wrap = root => {
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                const targets = [];
+                let current;
+                while ((current = walker.nextNode())) {
+                    const tag = current.parentElement?.tagName;
+                    if (!tag || tag === 'FONT' || tag === 'SCRIPT' || tag === 'STYLE' || current.parentElement?.closest('svg')) continue;
+                    if (current.nodeValue.trim().length > 1) targets.push(current);
+                }
+                for (const textNode of targets) {
+                    const parent = textNode.parentNode;
+                    if (!parent) continue;
+                    const outer = document.createElement('font');
+                    const inner = document.createElement('font');
+                    inner.textContent = textNode.nodeValue;
+                    outer.appendChild(inner);
+                    parent.replaceChild(outer, textNode);
+                }
+            };
+            new MutationObserver(() => wrap(document.body)).observe(document.body, {
+                childList: true,
+                subtree: true
+            });
+        });
+    });
+
+    await page.goto('/static/app/#/deep-assessments?id=' + ASSESSMENT.id + '&tab=graph');
+    const main = await ready(page);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
+
+    const viewSwitch = main.getByRole('radiogroup', { name: 'Graph view' });
+    await expect(main.locator('.lineage-reader')).toBeVisible();
+
+    await viewSwitch.getByText('Main path', { exact: true }).click();
+    await expect(main.locator('.assessment-graph-viewport')).toBeVisible();
+
+    await viewSwitch.getByText('Relationship diagram', { exact: true }).click();
+    await expect(main.locator('.lineage-reader')).toBeVisible();
+
+    await viewSwitch.getByText('Execution records', { exact: true }).click();
+    await expect(main.locator('.assessment-graph-viewport')).toBeVisible();
+
+    const [summaryPng] = await Promise.all([
+        page.waitForEvent('download'),
+        main.locator('.assessment-graph-tools').getByRole('button', { name: 'PNG' }).click()
+    ]);
+    expect(summaryPng.suggestedFilename()).toBe(`assessment-${ASSESSMENT.id}-full.png`);
+    expect(readFileSync(await summaryPng.path()).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+
+    await viewSwitch.getByText('Relationship diagram', { exact: true }).click();
+    const reader = main.locator('.lineage-reader');
+    await expect(reader).toBeVisible();
+    await expect(reader.locator('[data-node-id="finding:f1"]')).toBeVisible();
+
+    const [relPng] = await Promise.all([
+        page.waitForEvent('download'),
+        reader.locator('.dag-controls').getByRole('button', { name: 'PNG' }).click()
+    ]);
+    expect(relPng.suggestedFilename()).toBe(`assessment-${ASSESSMENT.id}-relationship.png`);
+    const pngBytes = readFileSync(await relPng.path());
+    expect(pngBytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+    expect(pngBytes.length).toBeGreaterThan(1000);
+
+    const [relSvg] = await Promise.all([
+        page.waitForEvent('download'),
+        reader.locator('.dag-controls').getByRole('button', { name: 'SVG' }).click()
+    ]);
+    expect(relSvg.suggestedFilename()).toBe(`assessment-${ASSESSMENT.id}-relationship.svg`);
+    const svgText = readFileSync(await relSvg.path(), 'utf8');
+    expect(svgText).toContain('Unauthenticated export endpoint');
+    expect(svgText).toContain('fill="#141923"');
     expect(mockApi.writes()).toEqual([]);
 });

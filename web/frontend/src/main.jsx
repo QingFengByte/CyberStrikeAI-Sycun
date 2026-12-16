@@ -1,4 +1,7 @@
 import '@douyinfe/semi-ui/react19-adapter';
+import { installDomMutationSafety } from './lib/dom-safety';
+
+installDomMutationSafety();
 
 import React from 'react';
 import { createRoot } from 'react-dom/client';

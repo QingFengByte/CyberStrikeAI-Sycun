@@ -1,6 +1,6 @@
-import { Suspense, useMemo } from 'react';
-import { Navigate, Route, Routes, useParams } from 'react-router-dom';
-import { Spin, Typography } from '@douyinfe/semi-ui';
+import { Component, Suspense, useMemo } from 'react';
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { Button, Spin, Typography } from '@douyinfe/semi-ui';
 import AppLayout from './layout/AppLayout';
 import LoginPage from './layout/LoginPage';
 import { useAuth } from './lib/auth';
@@ -9,6 +9,39 @@ import { findPage } from './lib/nav';
 import { PAGES } from './pages/registry';
 
 const { Title, Text } = Typography;
+
+class PageErrorBoundary extends Component {
+    constructor(props) {
+        super(props);
+        this.state = { error: null };
+    }
+
+    static getDerivedStateFromError(error) {
+        return { error };
+    }
+
+    componentDidUpdate(prevProps) {
+        if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+            this.setState({ error: null });
+        }
+    }
+
+    render() {
+        if (this.state.error) {
+            const { t } = this.props;
+            return (
+                <div className="cs-page-loading" style={{ flexDirection: 'column', gap: 12 }}>
+                    <Text strong>{t('common.renderFailed', null, '页面渲染出现异常')}</Text>
+                    <Text type="tertiary">{String(this.state.error?.message || '')}</Text>
+                    <Button theme="solid" type="primary" onClick={() => this.setState({ error: null })}>
+                        {t('common.retry', null, '重新加载视图')}
+                    </Button>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
+}
 
 function Loading() {
     return (
@@ -30,6 +63,7 @@ function StatusPage({ code, title, description }) {
 
 function PageHost() {
     const { pageId } = useParams();
+    const location = useLocation();
     const { hasPermission, hasAnyPermission } = useAuth();
     const t = useT();
     const page = findPage(pageId);
@@ -54,9 +88,11 @@ function PageHost() {
         return <StatusPage code="403" title={t('common.forbidden', null, '当前账号没有访问该页面的权限')} />;
     }
     return (
-        <Suspense fallback={<Loading />}>
-            <Component />
-        </Suspense>
+        <PageErrorBoundary resetKey={`${location.pathname}${location.search}`} t={t}>
+            <Suspense fallback={<Loading />}>
+                <Component />
+            </Suspense>
+        </PageErrorBoundary>
     );
 }
 

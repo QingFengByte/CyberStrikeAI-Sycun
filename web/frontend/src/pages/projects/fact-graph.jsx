@@ -109,7 +109,7 @@ export default function FactGraphPanel({
     const edges = useMemo(() => (currentGraph?.edges || EMPTY)
         .filter(edge => byId.has(edge.source) && byId.has(edge.target)), [currentGraph, byId]);
 
-    const lineage = useMemo(() => reading ? makeLineage(nodes, edges, true) : null, [reading, nodes, edges]);
+    const lineage = useMemo(() => reading ? makeLineage(nodes, edges, true, t) : null, [reading, nodes, edges, t]);
     const selected = byId.get(selectedId);
     useEffect(() => {
         if (sideRef.current) sideRef.current.scrollTop = 0;
@@ -192,7 +192,7 @@ export default function FactGraphPanel({
                     onChange={event => { setSelectedId(''); setLocate(null); setView(event.target.value); }}>
                     <option value="path">{t('projects.graphViewPath', null, '攻击路径')}</option>
                     <option value="full">{t('projects.graphViewFull', null, '完整关系')}</option>
-                    <option value="canvas">自由画布</option>
+                    <option value="canvas">{t('graph.freeCanvas', null, '自由画布')}</option>
                 </select>
                 <GraphSearch nodes={nodes} onSelect={id => {
                     openNode(id);
@@ -228,8 +228,8 @@ export default function FactGraphPanel({
                         )}
                     </div>}
                     <div className={reading ? 'project-lineage-layout' : `project-graph-layout${selected && shownNodes.length <= 6 ? ' is-compact' : ''}`}>
-                        {reading ? <LineageReader key={scope} graph={lineage} overview={view === 'full'} secondaryKind="finding" secondaryLabel="项目发现"
-                            kindLabel={typeLabel} selectedId={selectedId} onSelect={openNode} locate={locate} /> : <div className="project-graph-viewport">
+                        {reading ? <LineageReader key={scope} graph={lineage} overview={view === 'full'} secondaryKind="finding" secondaryLabel={t('graph.projectFindings', null, '项目发现')}
+                            kindLabel={typeLabel} selectedId={selectedId} onSelect={openNode} locate={locate} exportFilename={`project-${projectId}-${view}`} /> : <div className="project-graph-viewport">
                             <FactGraphCanvas
                                 nodes={shownNodes}
                                 edges={shownEdges}
@@ -270,6 +270,8 @@ export default function FactGraphPanel({
                                     >
                                         {t('projects.graphFullOverview', null, '全图总览')}
                                     </Button>
+                                    <Button size="small" title={t('graph.exportPng', null, '导出 PNG')} onClick={() => chartRef.current?.exportImage('png', `project-${projectId}-canvas`)}>PNG</Button>
+                                    <Button size="small" title={t('graph.exportSvg', null, '导出 SVG')} onClick={() => chartRef.current?.exportImage('svg', `project-${projectId}-canvas`)}>SVG</Button>
                                 </Space>
                             </div>
                         </div>}
@@ -278,7 +280,7 @@ export default function FactGraphPanel({
                                 <div className="project-detail-stack">
                                     <div>
                                         <Text strong>{nodeTitle(selected)}</Text>
-                                        {reading && <Button size="small" theme="borderless" onClick={() => openNode('')}>关闭详情</Button>}
+                                        {reading && <Button size="small" theme="borderless" onClick={() => openNode('')}>{t('deepAssessments.graphPanel.closeDetails', null, '关闭详情')}</Button>}
                                         <code className="project-graph-node-key" dir="auto">{selected.fact_key || selected.id}</code>
                                         <div className="project-graph-side-tags">
                                             <Tag size="small" color="blue" type="light">{typeLabel(selected.type)}</Tag>

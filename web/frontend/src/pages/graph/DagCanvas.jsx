@@ -1,6 +1,9 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GraphNodeIcon } from '../../components/graph-card';
+import { toastError } from '../../components/ui';
+import { useT } from '../../lib/i18n';
 import { foldDagRecords, groupDagRecords, layoutDag } from './dagLayout';
+import { exportGraphImage } from './graphExport';
 import './lineage.css';
 
 const COLORS = {
@@ -31,56 +34,49 @@ function edgeGeometry(a, b, vertical, back, sibling) {
     return {d: 'M' + source + ' C' + controls + ' ' + target, x: midX + (vertical ? bend*.75 : 0), y: midY + (vertical ? 0 : bend*.75)};
 }
 
-const Scene = memo(function Scene({nodes, links, layout, moved, selectedId, anchor, kindLabel, onSelect, onFocus, onExpand}) {
+function edgeCaption(edge, back, t) {
+    return [
+        edge.label + (edge.count > 1 ? ' × ' + edge.count : ''),
+        back && t('graph.backEdge', null, '回边'),
+        edge.tentative && t('graph.tentativeEdge', null, '关系待核对')
+    ].filter(Boolean).join(' · ');
+}
+
+const Scene = memo(function Scene({nodes, links, layout, boxes, paths, selectedId, anchor, kindLabel, onSelect, onFocus, onExpand, t}) {
     const marker = useId().replace(/:/g, '');
-    const boxes = useMemo(() => {
-        const result = new Map(layout.boxes);
-        for (const [id, pos] of moved) {
-            if (result.has(id)) result.set(id, {...result.get(id), ...pos});
-        }
-        return result;
-    }, [layout,moved]);
-    const paths = useMemo(() => {
-        const counts = new Map();
-        return links.map(edge => {
-            const key = JSON.stringify([edge.source,edge.target]);
-            const n = counts.get(key) || 0;
-            counts.set(key,n+1);
-            const back = layout.feedback.has(edge);
-            return {edge, back, ...edgeGeometry(boxes.get(edge.source),boxes.get(edge.target),layout.vertical,back,
-                Math.ceil(n/2) * (n % 2 ? 1 : -1))};
-        });
-    }, [boxes,links,layout]);
+    const pendingWord = t('graph.verdicts.open', null, '待确认');
     return <>
-        <svg className="dag-wires" aria-label="有向关系" width={layout.width} height={layout.height}>
+        <svg className="dag-wires" aria-label={t('graph.directedRelations', null, '有向关系')} width={layout.width} height={layout.height}>
             <defs><marker id={marker} markerWidth="6" markerHeight="6" viewBox="0 0 8 8" refX="8" refY="4" orient="auto">
                 <path d="M0 0 L8 4 L0 8Z" fill="context-stroke" />
             </marker></defs>
-            {paths.map(({edge,back,d,x,y},i) => {
-                const active = Boolean(selectedId && (selectedId === edge.source || selectedId === edge.target));
-                const caption = [edge.label + (edge.count > 1 ? ' × '+edge.count : ''), back && '回边', edge.tentative && '关系待核对'].filter(Boolean).join(' · ');
-                return <g key={i} data-link-source={edge.source} data-link-target={edge.target} data-related={active} data-tone={EDGE_TONE[edge.type]}>
+            {paths.map(({edge,back,d,x,y,active,caption},i) => (
+                <g key={i} data-link-source={edge.source} data-link-target={edge.target} data-related={active} data-tone={EDGE_TONE[edge.type]}>
                     <title>{caption}</title>
                     <path d={d} fill="none" stroke="currentColor" strokeWidth={active ? 3 : 2.3} strokeDasharray={edge.tentative || back ? '6 4' : undefined} markerEnd={'url(#'+marker+')'} />
                     {(links.length <= 22 || active) && <text x={x} y={y-6} textAnchor="middle">{caption}</text>}
-                </g>;
-            })}
+                </g>
+            ))}
         </svg>
         {nodes.map(n => {
             const box = boxes.get(n.id);
+            if (!box) return null;
             const type = n.result ? 'vulnerability' : n.kind;
-            const groupTitle = n.members ? kindLabel(n.kind)+' · '+n.members.length+' 项' : '';
+            const groupTitle = n.members ? t('graph.groupTitle', { kind: kindLabel(n.kind), count: n.members.length }, kindLabel(n.kind)+' · '+n.members.length+' 项') : '';
             const color = n.group === '待确认' ? '#ad791b' : COLORS[type] || '#647792';
+            const verdictText = n.status
+                ? `${n.group === '待确认' && n.status !== pendingWord ? t('graph.pendingPrefix', null, '待确认 · ') : ''}${n.status}`
+                : '';
             return <button key={n.id} type="button" className="lineage-node" data-node-id={n.id}
                 data-anchor={n.id === anchor} data-group={n.members ? true : undefined}
-                aria-label={n.members ? '展开'+groupTitle : n.title} aria-pressed={n.id === selectedId} title={groupTitle || n.title}
+                aria-label={n.members ? t('graph.expandGroupAria', { title: groupTitle }, '展开'+groupTitle) : n.title} aria-pressed={n.id === selectedId} title={groupTitle || n.title}
                 style={{left:box.x,top:box.y,width:box.width,height:box.height,'--graph-node-color':color}}
                 onClick={e => { if (e.detail < 2) { if (n.members) onExpand(n); else onSelect(n.id); } }} onDoubleClick={() => { if (!n.members) onFocus(n.id); }}>
                 <span className="dag-node-head"><GraphNodeIcon type={ASSET_ICON[type] || type} /><span>{groupTitle || kindLabel(n.kind)}</span>
-                    {n.members && <small className="dag-verdict">展开 ›</small>}
-                    {n.status && <small className="dag-verdict">{n.group === '待确认' && n.status !== '待确认' ? '待确认 · ' : ''}{n.status}</small>}
+                    {n.members && <small className="dag-verdict">{t('graph.expandBadge', null, '展开 ›')}</small>}
+                    {verdictText && <small className="dag-verdict">{verdictText}</small>}
                 </span>
-                <span className="dag-node-title" dir="auto">{n.members ? '例如：'+n.title : n.title}</span>
+                <span className="dag-node-title" dir="auto">{n.members ? t('graph.groupExample', { title: n.title }, '例如：'+n.title) : n.title}</span>
             </button>;
         })}
     </>;
@@ -93,7 +89,8 @@ function zoomAt(camera, factor, point, dest = point) {
 
 // A single transform moves cards, arrowheads and labels together. Layout uses the
 // stored topology; gesture state and hand-arranged positions belong to this view.
-export default function DagCanvas({nodes: sourceNodes, links: sourceLinks, anchor, selectedId, onSelect, onFocus, kindLabel, label, memory, viewKey, groupDetails = false}) {
+export default function DagCanvas({nodes: sourceNodes, links: sourceLinks, anchor, selectedId, onSelect, onFocus, kindLabel, label, memory, viewKey, groupDetails = false, exportFilename = 'relationship-graph'}) {
+    const t = useT();
     const area = useRef(null);
     const groups = useMemo(() => groupDetails ? groupDagRecords(sourceNodes,sourceLinks) : [], [groupDetails,sourceNodes,sourceLinks]);
     const [expanded, setExpanded] = useState(() => memory?.current.get(viewKey)?.expanded || new Set());
@@ -119,8 +116,35 @@ export default function DagCanvas({nodes: sourceNodes, links: sourceLinks, ancho
         cameraRef.current = next;
         setCamera(next);
     }, []);
+
+    const boxes = useMemo(() => {
+        const result = new Map(layout.boxes);
+        for (const [id, pos] of moved) {
+            if (result.has(id)) result.set(id, {...result.get(id), ...pos});
+        }
+        return result;
+    }, [layout,moved]);
+
+    const paths = useMemo(() => {
+        const counts = new Map();
+        return links.flatMap(edge => {
+            const sourceBox = boxes.get(edge.source);
+            const targetBox = boxes.get(edge.target);
+            if (!sourceBox || !targetBox) return [];
+            const key = JSON.stringify([edge.source,edge.target]);
+            const n = counts.get(key) || 0;
+            counts.set(key,n+1);
+            const back = layout.feedback.has(edge);
+            const active = Boolean(selectedId && (selectedId === edge.source || selectedId === edge.target));
+            const caption = edgeCaption(edge, back, t);
+            return [{edge, back, active, caption, ...edgeGeometry(sourceBox,targetBox,layout.vertical,back,
+                Math.ceil(n/2) * (n % 2 ? 1 : -1))}];
+        });
+    }, [boxes,links,layout,selectedId,t]);
+
     useLayoutEffect(() => {
         const el = area.current;
+        if (!el) return undefined;
         const measure = () => setSize(old => old.width === el.clientWidth && old.height === el.clientHeight
             ? old : {width:el.clientWidth, height:el.clientHeight});
         measure();
@@ -136,27 +160,30 @@ export default function DagCanvas({nodes: sourceNodes, links: sourceLinks, ancho
             left = Math.min(left,p.x-32); top = Math.min(top,p.y-32);
             right = Math.max(right,p.x+box.width+32); bottom = Math.max(bottom,p.y+box.height+32);
         }
-        return {left,top,width:right-left,height:bottom-top};
+        return {left,top,width:Math.max(1,right-left),height:Math.max(1,bottom-top)};
     }, [layout,moved]);
     const frame = (readable, includeMoves) => {
-        const b = includeMoves ? bounds : {left:0,top:0,width:layout.width,height:layout.height};
-        const fit = Math.min(1,size.width/b.width,(size.height-34)/b.height);
+        const b = includeMoves ? bounds : {left:0,top:0,width:Math.max(1,layout.width),height:Math.max(1,layout.height)};
+        const availH = Math.max(1, size.height - 34);
+        const fit = Math.max(.015, Math.min(1, size.width / b.width, availH / b.height));
         const minimum = layout.vertical ? .72 : .84;
         const zoom = readable && fit < minimum - .06 ? minimum : fit;
-        let x = (size.width-b.width*zoom)/2-b.left*zoom, y = (size.height-34-b.height*zoom)/2-b.top*zoom;
+        let x = (size.width-b.width*zoom)/2-b.left*zoom, y = (availH-b.height*zoom)/2-b.top*zoom;
         if (zoom > fit && nodes.length) {
-            const id = anchor || layout.boxes.keys().next().value;
+            const id = (anchor && layout.boxes.has(anchor)) ? anchor : layout.boxes.keys().next().value;
             const box = layout.boxes.get(id);
-            const pos = (includeMoves && moved.get(id)) || box;
-            x = size.width/2-(pos.x+box.width/2)*zoom;
-            y = (size.height-34)/2-(pos.y+box.height/2)*zoom;
-            if (!layout.vertical && !anchor) x = 24 - pos.x*zoom;
-            // Keep the result near the right edge when its sources occupy the rest of the screen.
-            const contain = (pan, origin, length, available) => length*zoom <= available
-                ? (available-length*zoom)/2-origin*zoom
-                : Math.min(-origin*zoom,Math.max(available-(origin+length)*zoom,pan));
-            x = contain(x,b.left,b.width,size.width);
-            y = contain(y,b.top,b.height,size.height-34);
+            if (box) {
+                const pos = (includeMoves && moved.get(id)) || box;
+                x = size.width/2-(pos.x+box.width/2)*zoom;
+                y = availH/2-(pos.y+box.height/2)*zoom;
+                if (!layout.vertical && !anchor) x = 24 - pos.x*zoom;
+                // Keep the result near the right edge when its sources occupy the rest of the screen.
+                const contain = (pan, origin, length, available) => length*zoom <= available
+                    ? (available-length*zoom)/2-origin*zoom
+                    : Math.min(-origin*zoom,Math.max(available-(origin+length)*zoom,pan));
+                x = contain(x,b.left,b.width,size.width);
+                y = contain(y,b.top,b.height,availH);
+            }
         }
         move({x,y,zoom}, false);
     };
@@ -190,6 +217,7 @@ export default function DagCanvas({nodes: sourceNodes, links: sourceLinks, ancho
     }, [camera,moved,expanded,layout.vertical,memory,viewKey,size.width]);
     useEffect(() => {
         const el = area.current;
+        if (!el) return undefined;
         const wheel = e => {
             e.preventDefault();
             const rect = el.getBoundingClientRect();
@@ -236,10 +264,12 @@ export default function DagCanvas({nodes: sourceNodes, links: sourceLinks, ancho
         const dx = p.x-g.start.x, dy = p.y-g.start.y;
         if (!didDrag.current && Math.hypot(dx,dy) < 5) return;
         didDrag.current = true;
-        if (g.id) {
+        if (g.id && g.box) {
             manual.current = true;
             setMoved(last => new Map(last).set(g.id,{x:g.box.x+dx/g.camera.zoom,y:g.box.y+dy/g.camera.zoom}));
-        } else move({...g.camera,x:g.camera.x+dx,y:g.camera.y+dy});
+        } else if (!g.id) {
+            move({...g.camera,x:g.camera.x+dx,y:g.camera.y+dy});
+        }
     };
     const end = e => {
         pointers.current.delete(e.pointerId);
@@ -247,6 +277,58 @@ export default function DagCanvas({nodes: sourceNodes, links: sourceLinks, ancho
         gesture.current = remaining ? {start:remaining,camera:cameraRef.current} : null;
     };
     const zoom = factor => move(zoomAt(cameraRef.current,factor,{x:size.width/2,y:size.height/2}));
+
+    const handleExport = async format => {
+        const pendingWord = t('graph.verdicts.open', null, '待确认');
+        try {
+            const exportNodes = nodes.map(n => {
+                const box = boxes.get(n.id);
+                if (!box) return null;
+                const type = n.result ? 'vulnerability' : n.kind;
+                const groupTitle = n.members ? t('graph.groupTitle', { kind: kindLabel(n.kind), count: n.members.length }, kindLabel(n.kind)+' · '+n.members.length+' 项') : '';
+                const color = n.group === '待确认' ? '#ad791b' : COLORS[type] || '#647792';
+                const verdictText = n.status
+                    ? `${n.group === '待确认' && n.status !== pendingWord ? t('graph.pendingPrefix', null, '待确认 · ') : ''}${n.status}`
+                    : '';
+                return {
+                    id: n.id,
+                    x: box.x,
+                    y: box.y,
+                    width: box.width,
+                    height: box.height,
+                    category: groupTitle || kindLabel(n.kind),
+                    status: n.members ? t('graph.expandBadge', null, '展开 ›') : verdictText,
+                    title: n.members ? t('graph.groupExample', { title: n.title }, '例如：'+n.title) : n.title,
+                    color,
+                    selected: n.id === selectedId,
+                    anchor: n.id === anchor,
+                    dashed: Boolean(n.members)
+                };
+            }).filter(Boolean);
+            const exportEdges = paths.map(({edge, back, d, x, y, active, caption}) => ({
+                source: edge.source,
+                target: edge.target,
+                d,
+                label: caption,
+                labelX: x,
+                labelY: y,
+                tone: EDGE_TONE[edge.type],
+                active,
+                dashed: Boolean(edge.tentative || back)
+            }));
+            await exportGraphImage({
+                nodes: exportNodes,
+                edges: exportEdges,
+                filename: exportFilename || 'relationship-graph',
+                format,
+                label: label || t('graph.relationshipDiagram', null, '关系图'),
+                errorMessage: t('graph.exportFailed', null, 'PNG 导出失败')
+            });
+        } catch (error) {
+            toastError(error, t('graph.exportFailed', null, 'PNG 导出失败'));
+        }
+    };
+
     return <div className="dag-viewport" ref={area} role="group" aria-label={label} tabIndex={0}
         onPointerDown={start} onPointerMove={drag} onPointerUp={end} onPointerCancel={end}
         onClickCapture={e => { if (didDrag.current && e.detail > 0 && !e.target.closest('[data-camera-control]')) {e.stopPropagation(); e.preventDefault();} }}
@@ -258,28 +340,34 @@ export default function DagCanvas({nodes: sourceNodes, links: sourceLinks, ancho
         onFocusCapture={e => {
             const id = e.target.dataset.nodeId;
             if (!id || !e.target.matches(':focus-visible')) return;
-            const b = layout.boxes.get(id), p = moved.get(id) || b, c = cameraRef.current;
+            const b = layout.boxes.get(id);
+            if (!b) return;
+            const p = moved.get(id) || b, c = cameraRef.current;
             const x = c.x+p.x*c.zoom, y = c.y+p.y*c.zoom;
             if (x < 0 || y < 0 || x+b.width*c.zoom > size.width || y+b.height*c.zoom > size.height)
                 move({...c,x:size.width/2-(p.x+b.width/2)*c.zoom,y:(size.height-32)/2-(p.y+b.height/2)*c.zoom});
         }}>
         <div className="dag-world" style={{transform:'translate('+camera.x+'px,'+camera.y+'px) scale('+camera.zoom+')'}}>
-            <Scene {...{nodes,links,layout,moved,selectedId,anchor,kindLabel,onSelect,onFocus}} onExpand={expandGroup} />
+            <Scene {...{nodes,links,layout,boxes,paths,selectedId,anchor,kindLabel,onSelect,onFocus,t}} onExpand={expandGroup} />
         </div>
         <div className="dag-controls" data-camera-control>
-            <button type="button" aria-label="缩小图谱" onClick={() => zoom(1/1.25)}>−</button>
-            <span aria-label="图谱缩放比例">{Math.round(camera.zoom*100)}%</span>
-            <button type="button" aria-label="放大图谱" onClick={() => zoom(1.25)}>＋</button>
-            <button type="button" onClick={() => {manual.current=true; frame(false,true);}}>适应全图</button>
-            <button type="button" onClick={() => {manual.current=false; frame(true,true);}}>可读大小</button>
+            <button type="button" aria-label={t('graph.zoomOut', null, '缩小图谱')} onClick={() => zoom(1/1.25)}>−</button>
+            <span aria-label={t('graph.zoomScale', null, '图谱缩放比例')}>{`${Math.round(camera.zoom*100)}%`}</span>
+            <button type="button" aria-label={t('graph.zoomIn', null, '放大图谱')} onClick={() => zoom(1.25)}>＋</button>
+            <button type="button" onClick={() => {manual.current=true; frame(false,true);}}>{t('graph.fitAll', null, '适应全图')}</button>
+            <button type="button" onClick={() => {manual.current=false; frame(true,true);}}>{t('graph.readableSize', null, '可读大小')}</button>
+            {nodes.length > 0 && <>
+                <button type="button" title={t('graph.exportPng', null, '导出 PNG')} onClick={() => handleExport('png')}>PNG</button>
+                <button type="button" title={t('graph.exportSvg', null, '导出 SVG')} onClick={() => handleExport('svg')}>SVG</button>
+            </>}
         </div>
         {groups.length > 0 && <button type="button" className="dag-group-toggle" data-camera-control
             onClick={() => {
                 manual.current = false;
                 setExpanded(expanded.size ? new Set() : new Set(groups.map(g => g.id)));
-            }}>{expanded.size ? '折叠同类明细' : '展开全部分组'}</button>}
+            }}>{expanded.size ? t('graph.collapseGroups', null, '折叠同类明细') : t('graph.expandAllGroups', null, '展开全部分组')}</button>}
         {nodes.length > 16 && size.width >= 520 && <button type="button" className="dag-minimap" data-camera-control
-            aria-label="全图导航" title="点击缩略图定位；按回车适应全图"
+            aria-label={t('graph.minimapAria', null, '全图导航')} title={t('graph.minimapTitle', null, '点击缩略图定位；按回车适应全图')}
             onClick={e => {
                 if (!e.detail) {manual.current = true; frame(false,true); return;}
                 const matrix = e.currentTarget.querySelector('svg')?.getScreenCTM();

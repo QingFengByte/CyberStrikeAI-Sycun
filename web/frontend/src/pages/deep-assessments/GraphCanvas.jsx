@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toastError } from '../../components/ui';
 import { bindGraphCardWheel, CARD_HEIGHT, CARD_WIDTH, GraphNodeCard, visibleGraphCards, zoomGraph } from '../../components/graph-card';
 import { useT } from '../../lib/i18n';
+import { exportGraphImage } from '../graph/graphExport';
 import { GRAPH_KIND_COLOR, kindText } from './labels';
 import { GRAPH_COLUMN_GAP, graphPositions, updatedGraphPositions } from './graphLayout';
 
@@ -99,13 +100,13 @@ export default function GraphCanvas({ model, graphKey, selectedId, showAll, loca
     const t = useT();
     const containerRef = useRef(null);
     const layerRef = useRef(null);
-    const controlsRef = useRef({ model, selectedId, showAll, locate, onSelect });
+    const controlsRef = useRef({ model, selectedId, showAll, locate, onSelect, t });
     const [cards, setCards] = useState([]);
 
     useEffect(() => {
-        controlsRef.current = { model, selectedId, showAll, locate, onSelect };
+        controlsRef.current = { model, selectedId, showAll, locate, onSelect, t };
         chartRef.current?.sync();
-    }, [model, selectedId, showAll, locate, onSelect, chartRef]);
+    }, [model, selectedId, showAll, locate, onSelect, t, chartRef]);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -191,11 +192,60 @@ export default function GraphCanvas({ model, graphKey, selectedId, showAll, loca
                 syncSelection();
                 if (reset || (initial && !centeredRequest)) fitGraph(cy);
             };
+            const exportImage = async (format = 'png', filename = 'exploration-graph') => {
+                const { model: currentModel, selectedId: activeId, t: tr } = controlsRef.current;
+                try {
+                    const exportNodes = [];
+                    cy.nodes(':visible').forEach(cyNode => {
+                        const raw = currentModel.nodes.get(cyNode.id());
+                        if (!raw) return;
+                        const pos = cyNode.position();
+                        const title = (raw.title || raw.id).replace(/\s+/g, ' ').trim() || raw.id;
+                        exportNodes.push({
+                            id: raw.id,
+                            x: pos.x - CARD_WIDTH / 2,
+                            y: pos.y - CARD_HEIGHT / 2,
+                            width: CARD_WIDTH,
+                            height: CARD_HEIGHT,
+                            category: kindText(tr, raw.kind),
+                            title,
+                            subkey: raw.id,
+                            color: GRAPH_KIND_COLOR[raw.kind] || '#86909c',
+                            selected: raw.id === activeId,
+                            anchor: raw.kind === 'goal',
+                            dashed: Boolean(raw.boundary)
+                        });
+                    });
+                    const exportEdges = [];
+                    cy.edges(':visible').forEach(cyEdge => {
+                        const data = cyEdge.data();
+                        exportEdges.push({
+                            source: data.source,
+                            target: data.target,
+                            color: data.color,
+                            label: data.relation ? tr(`deepAssessments.graphRelations.${data.relation}`, null, data.relation) : '',
+                            dashed: Boolean(data.projection),
+                            active: cyEdge.hasClass('related')
+                        });
+                    });
+                    await exportGraphImage({
+                        nodes: exportNodes,
+                        edges: exportEdges,
+                        filename,
+                        format,
+                        label: tr('deepAssessments.graph', null, '探索图'),
+                        errorMessage: tr('graph.exportFailed', null, 'PNG 导出失败')
+                    });
+                } catch (error) {
+                    toastError(error, tr('graph.exportFailed', null, 'PNG 导出失败'));
+                }
+            };
             chartRef.current = {
                 sync,
                 fit: () => fitGraph(cy),
                 zoom: factor => zoomGraph(cy, factor),
-                resetLayout: () => sync(true)
+                resetLayout: () => sync(true),
+                exportImage
             };
             sync();
             cy.on('pan zoom position', updateCards);
@@ -203,7 +253,6 @@ export default function GraphCanvas({ model, graphKey, selectedId, showAll, loca
                 if (event.target === cy) controlsRef.current.onSelect('');
                 else if (event.target.isNode()) controlsRef.current.onSelect(event.target.id());
             });
-
 
             let width = cy.width();
             let height = cy.height();
@@ -227,7 +276,12 @@ export default function GraphCanvas({ model, graphKey, selectedId, showAll, loca
                 updateCards();
             });
             resize.observe(container);
-        }).catch(error => { if (!disposed) toastError(error, '图谱渲染失败'); });
+        }).catch(error => {
+            if (!disposed) {
+                const tr = controlsRef.current.t;
+                toastError(error, tr('deepAssessments.graphPanel.renderFailed', null, '图谱渲染失败'));
+            }
+        });
 
         return () => {
             disposed = true;
@@ -240,7 +294,7 @@ export default function GraphCanvas({ model, graphKey, selectedId, showAll, loca
     }, [graphKey, chartRef]);
 
     return (
-        <div className="assessment-graph-viewport" role="group" aria-label="探索图">
+        <div className="assessment-graph-viewport" role="group" aria-label={t('deepAssessments.graph', null, '探索图')}>
             <div ref={containerRef} className="assessment-graph-canvas" />
             <div ref={layerRef} className="graph-node-layer">
                 {cards.map(card => {
