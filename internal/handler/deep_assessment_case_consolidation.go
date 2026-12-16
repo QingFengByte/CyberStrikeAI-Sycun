@@ -118,8 +118,12 @@ func (h *AgentHandler) ConsolidateDeepAssessmentFindings(c *gin.Context) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Minute)
-	defer cancel()
+	ctx := multiagent.WithControlLimits(c.Request.Context(), multiagent.ControlLimits{
+		IdleTimeout:    2 * time.Minute,
+		MaxDuration:    12 * time.Minute,
+		SegmentSeconds: 360,
+		WrapupTurns:    3,
+	})
 
 	mergedCount := 0
 	mode := "heuristic_fingerprint"
@@ -132,8 +136,8 @@ func (h *AgentHandler) ConsolidateDeepAssessmentFindings(c *gin.Context) {
 				mergedCount = aiMerged
 				mode = "ai"
 				summary = aiSummary
-			} else if ctx.Err() != nil {
-				deepAssessmentError(c, ctx.Err())
+			} else if c.Request.Context().Err() != nil {
+				deepAssessmentError(c, c.Request.Context().Err())
 				return
 			}
 		}

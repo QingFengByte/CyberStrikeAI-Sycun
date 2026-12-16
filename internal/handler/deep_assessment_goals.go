@@ -92,13 +92,11 @@ func decompositionAbortErr(ctx context.Context, err error) error {
 }
 
 func (r *deepAssessmentRuntime) runDecomposeOnce(ctx context.Context, cfg anyConfig, t *deepassessment.Task, targets []string) (string, bool, error) {
-	runCfg, err := r.configuration(t)
+	candidates, err := r.candidateConfigurations(t)
 	if err != nil {
 		return "", false, err
 	}
 	_ = cfg
-	callCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
 
 	var goalsSaved bool
 	var questionOut string
@@ -217,21 +215,43 @@ func (r *deepAssessmentRuntime) runDecomposeOnce(ctx context.Context, cfg anyCon
 	}
 
 	var metricsErr error
-	res, err := multiagent.RunNativeControl(callCtx, runCfg, t.ID+"/goals/"+uuid.NewString(),
-		instruction+"\n必须通过调用 set_goals 结束，不要直接输出纯文本。",
-		agentruntime.NativeWorkflow{Context: contextBlock, CompletionTool: "set_goals"}, defs, execute, func(e agentruntime.Event) {
-			if e.Type == "session_metrics" {
-				var data map[string]any
-				if json.Unmarshal(e.Data, &data) == nil {
-					if x := r.h.deepAssessments.Store.RecordMetrics(t.ID, "goals", data); x != nil {
-						metricsErr = x
-						cancel()
+	var res *agentruntime.Result
+	for idx, cand := range candidates {
+		goalsSaved = false
+		questionOut = ""
+		metricsErr = nil
+		candCtx, candCancel := context.WithCancel(multiagent.WithControlLimits(ctx, multiagent.ControlLimits{
+			IdleTimeout:    3 * time.Minute,
+			MaxDuration:    10 * time.Minute,
+			SegmentSeconds: 240,
+			WrapupTurns:    2,
+		}))
+		res, err = multiagent.RunNativeControl(candCtx, cand.cfg, t.ID+"/goals/"+uuid.NewString(),
+			instruction+"\n必须通过调用 set_goals 结束，不要直接输出纯文本。",
+			agentruntime.NativeWorkflow{Context: contextBlock, CompletionTool: "set_goals"}, defs, execute, func(e agentruntime.Event) {
+				if e.Type == "session_metrics" {
+					var data map[string]any
+					if json.Unmarshal(e.Data, &data) == nil {
+						if x := r.h.deepAssessments.Store.RecordMetrics(t.ID, "goals", data); x != nil {
+							metricsErr = x
+							candCancel()
+						}
 					}
 				}
-			}
-		})
-	if metricsErr != nil {
-		return "", false, metricsErr
+			})
+		candCancel()
+		if metricsErr != nil {
+			return "", false, metricsErr
+		}
+		cause := err
+		if cause == nil && res != nil && res.Error != "" && !goalsSaved {
+			cause = errors.New(res.Error)
+		}
+		if cause != nil && idx+1 < len(candidates) && shouldFailoverAssessmentCandidate(cause) && ctx.Err() == nil {
+			r.recordFailoverEvent(t.ID, "goals", cand.channel, candidates[idx+1].channel, cause)
+			continue
+		}
+		break
 	}
 	if err != nil {
 		return "", false, assessmentRuntimeError(err)

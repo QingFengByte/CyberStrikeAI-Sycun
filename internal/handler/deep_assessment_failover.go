@@ -85,21 +85,34 @@ func (r *deepAssessmentRuntime) candidateConfigurations(t *deepassessment.Task) 
 		}
 		seen[strings.ToLower(fb)] = true
 		seen[strings.ToLower(resolvedID)] = true
-		base.OpenAI = oa
+		baseCopy := *base
+		baseCopy.OpenAI = oa
 		out = append(out, struct {
 			channel string
 			cfg     *config.Config
-		}{channel: resolvedID, cfg: base})
+		}{channel: resolvedID, cfg: &baseCopy})
 	}
 	return out, nil
+}
+
+// shouldFailoverAssessmentCandidate decides whether a failed candidate channel
+// should fall over to the next configured task fallback model. In addition to
+// safety refusals and quota exhaustion, transient channel timeouts/transport
+// failures after Pi's internal retries also fall over when a backup exists.
+func shouldFailoverAssessmentCandidate(err error) bool {
+	return IsModelRefusalOrQuotaError(err) || transientDeepAssessmentModelError(err)
 }
 
 func (r *deepAssessmentRuntime) recordFailoverEvent(taskID, stepID, fromCh, toCh string, cause error) {
 	if r == nil || r.h == nil || r.h.db == nil {
 		return
 	}
-	msg := fmt.Sprintf("主模型渠道 %q 触发安全拒答或配额限制（%s），自动切换至备用模型渠道 %q 重试。",
-		fromCh, deepassessment.Clip(cause.Error(), 240), toCh)
+	reason := "发生请求超时或临时通道异常"
+	if IsModelRefusalOrQuotaError(cause) {
+		reason = "触发安全拒答或配额限制"
+	}
+	msg := fmt.Sprintf("主模型渠道 %q %s（%s），自动切换至备用模型渠道 %q 重试。",
+		fromCh, reason, deepassessment.Clip(cause.Error(), 240), toCh)
 	_, _ = r.h.db.Exec(`INSERT INTO deep_assessment_events(task_id,step_id,kind,message,created_at) VALUES(?,?,?,?,?)`,
 		taskID, stepID, "model_failover", msg, time.Now().UTC())
 }

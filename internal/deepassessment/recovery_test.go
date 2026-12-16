@@ -343,7 +343,7 @@ func TestContinuousStepPassesFormerSegmentLimit(t *testing.T) {
 
 func TestTransientFailureBeyondOldRetryCountWaitsForRecovery(t *testing.T) {
 	s, task := fixture(t)
-	s.Change(task.ID, "", "retry_scheduled", "", func(v *Task) error { v.Status = "waiting_retry"; v.RetryCount = 9; return nil })
+	s.Change(task.ID, "", "retry_scheduled", "", func(v *Task) error { v.Status = "waiting_retry"; v.RetryCount = 9; v.Rounds = 4; return nil })
 	task, _ = s.Get(task.ID)
 	e := NewEngine(s, fakeRuntime{plan: func(context.Context, *Task) (Proposal, error) {
 		return Proposal{}, fmt.Errorf("%w: fixture outage", ErrRetryable)
@@ -352,6 +352,9 @@ func TestTransientFailureBeyondOldRetryCountWaitsForRecovery(t *testing.T) {
 	got := await(t, s, task.ID, func(v *Task) bool { return v.Status == "waiting_retry" && v.RetryCount == 10 })
 	if got.NextWake == nil {
 		t.Fatal("retry was not scheduled")
+	}
+	if got.Rounds != 4 {
+		t.Fatalf("expected transient retry not to inflate task.Rounds, got %d", got.Rounds)
 	}
 }
 

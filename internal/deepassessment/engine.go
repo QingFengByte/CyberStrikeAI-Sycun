@@ -726,7 +726,9 @@ func (e *Engine) run(parent context.Context, id string) {
 					if current.Status != "running" {
 						return ErrConflict
 					}
-					current.Rounds++
+					if current.RetryCount == 0 || current.Rounds == 0 {
+						current.Rounds++
+					}
 					return nil
 				})
 				if err != nil {
