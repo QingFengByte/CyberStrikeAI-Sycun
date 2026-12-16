@@ -335,11 +335,13 @@ func (b *surfaceBuilder) hostsOnLine(line string) []*SurfaceHit {
 		remember(b.add(ip, domain, protocol, port))
 	}
 	withoutHostPorts := surfaceHostPattern.ReplaceAllString(stripped, " ")
-	for _, match := range surfaceDomainPattern.FindAllString(withoutHostPorts, surfaceLineMatchLimit) {
-		if skippedEmail(withoutHostPorts, match) {
+	// Case conversion can change byte offsets, so check '@' at each original match.
+	for _, loc := range surfaceDomainPattern.FindAllStringIndex(withoutHostPorts, surfaceLineMatchLimit) {
+		start, end := loc[0], loc[1]
+		if start > 0 && withoutHostPorts[start-1] == '@' {
 			continue
 		}
-		_, domain, ok := b.scope.allows(match)
+		_, domain, ok := b.scope.allows(withoutHostPorts[start:end])
 		if !ok {
 			continue
 		}
@@ -376,11 +378,6 @@ func localFilesystemPath(path string) bool {
 		}
 	}
 	return false
-}
-
-func skippedEmail(line, match string) bool {
-	at := strings.Index(strings.ToLower(line), strings.ToLower(match))
-	return at > 0 && line[at-1] == '@'
 }
 
 func (b *surfaceBuilder) add(ip, domain, protocol string, port int) *SurfaceHit {
