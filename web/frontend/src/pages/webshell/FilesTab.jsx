@@ -2,7 +2,7 @@
  * WebShell 文件管理：目录浏览、读取/编辑/下载、新建、重命名与删除。
  * 文件操作全部经 /api/webshell/file 代理到目标 Shell 执行。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Space, Tag, TextArea, Typography } from '@douyinfe/semi-ui';
 import { IconRefresh, IconSearch } from '@douyinfe/semi-icons';
 import { useT } from '../../lib/i18n';
@@ -35,9 +35,14 @@ export default function FilesTab({ connection, canWrite }) {
     const [filter, setFilter] = useState('');
     const [editor, setEditor] = useState({ visible: false, mode: 'read', path: '', content: '', loading: false });
     const [prompt, setPrompt] = useState({ visible: false, mode: 'mkdir', title: '', value: '', target: '' });
+    const autoLoadedRef = useRef('');
 
     const load = useCallback(async (nextPath) => {
         if (!connection?.id) return;
+        if (!canWrite) {
+            toastWarning(t('webshell.webshellWriteRequired', null, '当前账号没有执行权限'));
+            return;
+        }
         const target = normalizePath(nextPath ?? path);
         setLoading(true);
         setError(null);
@@ -59,15 +64,23 @@ export default function FilesTab({ connection, canWrite }) {
         } finally {
             setLoading(false);
         }
-    }, [connection, path]);
+    }, [connection, path, canWrite, t]);
 
     useEffect(() => {
         setPath('.');
         setPathInput('.');
         setItems([]);
         setRaw('');
+        setError(null);
+        if (!canWrite || !connection?.id) {
+            autoLoadedRef.current = '';
+            return;
+        }
+        const key = `${connection.id}:${canWrite}`;
+        if (autoLoadedRef.current === key) return;
+        autoLoadedRef.current = key;
         load('.');
-    }, [connection?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [connection?.id, canWrite]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const readFile = async targetPath => {
         try {

@@ -36,10 +36,18 @@ export default function SessionFiles({ session, canWrite }) {
     const [error, setError] = useState(null);
     const [filter, setFilter] = useState('');
     const alive = useRef(true);
+    const autoLoadedRef = useRef('');
 
-    useEffect(() => () => { alive.current = false; }, []);
+    useEffect(() => {
+        alive.current = true;
+        return () => { alive.current = false; };
+    }, []);
 
     const load = useCallback(async nextPath => {
+        if (!canWrite) {
+            toastWarning(t('c2.files.writeRequired', null, '当前账号没有下发任务的权限'));
+            return;
+        }
         const target = normalizeRemotePath(nextPath ?? path);
         setLoading(true);
         setError(null);
@@ -68,15 +76,24 @@ export default function SessionFiles({ session, canWrite }) {
         } finally {
             if (alive.current) setLoading(false);
         }
-    }, [session.id, path, t]);
+    }, [session.id, path, t, canWrite]);
 
     useEffect(() => {
         setPath('.');
         setPathInput('.');
         setItems([]);
+        setRaw('');
+        setError(null);
+        if (!canWrite || !session?.id) {
+            autoLoadedRef.current = '';
+            return;
+        }
+        const key = `${session.id}:${canWrite}`;
+        if (autoLoadedRef.current === key) return;
+        autoLoadedRef.current = key;
         load('.');
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [session.id]);
+    }, [session.id, canWrite]);
 
     const download = async item => {
         if (!canWrite) {

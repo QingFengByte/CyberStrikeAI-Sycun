@@ -133,12 +133,25 @@
     margin-top: 10px;
 }
 
+.c2-session-tabs .semi-tabs-content {
+    padding-top: 10px;
+    min-width: 0;
+}
+
+.c2-session-tabs .semi-tabs-pane {
+    min-width: 0;
+}
+
 /* 终端 */
 
 .c2-terminal {
     display: flex;
     flex-direction: column;
     gap: 8px;
+}
+
+.c2-terminal-banner-desc {
+    white-space: pre-line;
 }
 
 .c2-terminal-bar {
@@ -204,11 +217,13 @@
 }
 
 .c2-files-path {
-    min-width: 240px;
+    width: 280px;
+    max-width: 100%;
 }
 
 .c2-files-filter {
-    max-width: 180px;
+    width: 180px;
+    max-width: 100%;
 }
 
 .c2-file-name {

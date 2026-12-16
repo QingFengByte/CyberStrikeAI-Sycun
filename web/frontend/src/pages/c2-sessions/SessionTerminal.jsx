@@ -2,10 +2,10 @@
  * C2 会话终端：下发 shell 任务并轮询任务结果，输出回显到本地终端视图。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Input, Space, Tag } from '@douyinfe/semi-ui';
+import { Banner, Button, Input, Space, Tag } from '@douyinfe/semi-ui';
 import { IconSend } from '@douyinfe/semi-icons';
 import { useT } from '../../lib/i18n';
-import { toastError, toastWarning } from '../../components/ui';
+import { toastError, toastSuccess, toastWarning } from '../../components/ui';
 import * as c2 from './components/c2-api';
 
 let seq = 0;
@@ -21,8 +21,14 @@ export default function SessionTerminal({ session, canWrite, onTaskCreated }) {
     const [currentTaskId, setCurrentTaskId] = useState('');
     const alive = useRef(true);
     const logRef = useRef(null);
+    const historyRef = useRef([]);
+    const historyIndexRef = useRef(-1);
+    const draftRef = useRef('');
 
-    useEffect(() => () => { alive.current = false; }, []);
+    useEffect(() => {
+        alive.current = true;
+        return () => { alive.current = false; };
+    }, []);
 
     useEffect(() => {
         const node = logRef.current;
@@ -47,6 +53,16 @@ export default function SessionTerminal({ session, canWrite, onTaskCreated }) {
         return null;
     };
 
+    const pushHistory = cmd => {
+        const list = historyRef.current;
+        if (!list.length || list[list.length - 1] !== cmd) {
+            list.push(cmd);
+            if (list.length > 200) list.shift();
+        }
+        historyIndexRef.current = -1;
+        draftRef.current = '';
+    };
+
     const run = async raw => {
         const cmd = String(raw ?? command).trim();
         if (!cmd) return;
@@ -54,6 +70,7 @@ export default function SessionTerminal({ session, canWrite, onTaskCreated }) {
             toastWarning(t('c2.sessions.writeRequired', null, '当前账号没有下发任务的权限'));
             return;
         }
+        pushHistory(cmd);
         setCommand('');
         append({ kind: 'cmd', text: cmd });
         setRunning(true);
@@ -70,12 +87,16 @@ export default function SessionTerminal({ session, canWrite, onTaskCreated }) {
             setCurrentTaskId(taskId);
             onTaskCreated?.();
             const task = await waitResult(taskId);
+            if (!alive.current) return;
             if (!task) {
                 append({ kind: 'warn', text: t('c2.sessions.termWaitTimeout', null, '[等待结果超时]') });
                 return;
             }
             if (task.resultText) append({ kind: task.status === 'success' ? 'out' : 'warn', text: task.resultText });
             if (task.error) append({ kind: 'err', text: task.error });
+            if (task.status === 'failed' && !task.resultText && !task.error) {
+                append({ kind: 'err', text: t('c2.sessions.termStatusErr', null, '执行失败') });
+            }
             if (task.status === 'cancelled') append({ kind: 'warn', text: t('c2.tasks.cancelled', null, '已取消') });
         } catch (error) {
             append({ kind: 'err', text: error?.message || t('c2.sessions.termStatusErr', null, '执行失败') });
@@ -98,14 +119,85 @@ export default function SessionTerminal({ session, canWrite, onTaskCreated }) {
         }
     };
 
+    const copyLog = async () => {
+        const text = entries.map(entry => (entry.kind === 'cmd' ? `$ ${entry.text}` : entry.text)).join('\n');
+        if (!text) {
+            toastWarning(t('c2.sessions.termNoSelection', null, '未选中文本'));
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(text);
+            toastSuccess(t('common.copied', null, '已复制'));
+        } catch (err) {
+            toastError(err);
+        }
+    };
+
+    const handleKeyDown = event => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
+            event.preventDefault();
+            setEntries([]);
+            return;
+        }
+        if (event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'c') {
+            const target = event.target;
+            if (target && typeof target.selectionStart === 'number' && target.selectionStart !== target.selectionEnd) {
+                return;
+            }
+            event.preventDefault();
+            setCommand('');
+            historyIndexRef.current = -1;
+            draftRef.current = '';
+            return;
+        }
+        if (event.key === 'ArrowUp') {
+            const list = historyRef.current;
+            if (!list.length) return;
+            event.preventDefault();
+            if (historyIndexRef.current === -1) {
+                draftRef.current = command;
+                historyIndexRef.current = list.length - 1;
+            } else {
+                historyIndexRef.current = Math.max(0, historyIndexRef.current - 1);
+            }
+            setCommand(list[historyIndexRef.current]);
+            return;
+        }
+        if (event.key === 'ArrowDown') {
+            const list = historyRef.current;
+            if (historyIndexRef.current === -1) return;
+            event.preventDefault();
+            if (historyIndexRef.current < list.length - 1) {
+                historyIndexRef.current += 1;
+                setCommand(list[historyIndexRef.current]);
+            } else {
+                historyIndexRef.current = -1;
+                setCommand(draftRef.current);
+            }
+        }
+    };
+
+    const isCurlBeacon = Boolean(session?.implantUuid && String(session.implantUuid).startsWith('curl_'));
+
     return (
         <div className="c2-terminal">
+            {isCurlBeacon && (
+                <Banner
+                    fullMode={false}
+                    type="warning"
+                    bordered
+                    closeIcon={null}
+                    title={t('c2.sessions.curlBeaconTitle', null, '轻量级 Curl 信标')}
+                    description={<span className="c2-terminal-banner-desc">{t('c2.sessions.curlBeaconBody', null, '此会话由 Curl Oneliner 建立，仅支持心跳保活和任务下发。')}</span>}
+                />
+            )}
             <div className="c2-terminal-bar">
                 <Space spacing={8}>
                     <Tag size="small" color={running ? 'amber' : 'green'}>
                         {running ? t('c2.sessions.termStatusExec', null, '执行中…') : t('c2.sessions.termStatusReady', null, '就绪')}
                     </Tag>
                     <Button size="small" theme="borderless" onClick={() => setEntries([])}>{t('c2.sessions.clearTerminal', null, '清屏')}</Button>
+                    <Button size="small" theme="borderless" disabled={!entries.length} onClick={copyLog}>{t('common.copy', null, '复制')}</Button>
                     {running && currentTaskId && <Button size="small" theme="borderless" type="danger" onClick={cancel}>{t('c2.tasks.cancelBtn', null, '取消')}</Button>}
                 </Space>
             </div>
@@ -122,7 +214,11 @@ export default function SessionTerminal({ session, canWrite, onTaskCreated }) {
             <div className="c2-terminal-input">
                 <Input
                     value={command}
-                    onChange={setCommand}
+                    onChange={value => {
+                        setCommand(value);
+                        if (historyIndexRef.current === -1) draftRef.current = value;
+                    }}
+                    onKeyDown={handleKeyDown}
                     onEnterPress={() => (running ? toastWarning(t('c2.sessions.termWaitFinish', null, '请等待当前命令执行完成')) : run())}
                     placeholder={t('c2.sessions.commandPlaceholder', null, '输入命令后回车下发')}
                     disabled={running || !canWrite}

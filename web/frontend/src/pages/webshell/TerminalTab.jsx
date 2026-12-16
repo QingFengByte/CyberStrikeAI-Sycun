@@ -12,12 +12,13 @@ import { execCommand } from './api';
 let seq = 0;
 const nextId = () => { seq += 1; return seq; };
 
-export default function TerminalTab({ connection, canWrite, onRecordCommand }) {
+export default function TerminalTab({ connection, canWrite, onRecordCommand, externalRun }) {
     const t = useT();
     const [entries, setEntries] = useState([]);
     const [command, setCommand] = useState('');
     const [running, setRunning] = useState(false);
     const logRef = useRef(null);
+    const lastExternalIdRef = useRef('');
 
     const append = useCallback(entry => {
         setEntries(current => [...current, { id: nextId(), ...entry }]);
@@ -58,6 +59,13 @@ export default function TerminalTab({ connection, canWrite, onRecordCommand }) {
             setRunning(false);
         }
     };
+
+    useEffect(() => {
+        if (!externalRun?.id || externalRun.id === lastExternalIdRef.current) return;
+        lastExternalIdRef.current = externalRun.id;
+        if (!running && externalRun.command) run(externalRun.command);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [externalRun]);
 
     const copyLog = async () => {
         const text = entries.map(entry => (entry.kind === 'cmd' ? `$ ${entry.text}` : entry.text)).join('\n');

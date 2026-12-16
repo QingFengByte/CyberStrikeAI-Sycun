@@ -47,6 +47,8 @@ export default function WebshellPage() {
     const [projects, setProjects] = useState([]);
     const [memo, setMemo] = useState('');
     const [history, setHistory] = useState([]);
+    const [activeTab, setActiveTab] = useState('terminal');
+    const [queuedRun, setQueuedRun] = useState(null);
     const persistTimer = useRef(null);
 
     const { data, loading, error, reload } = useResource(() => shellApi.listConnections(), []);
@@ -81,6 +83,8 @@ export default function WebshellPage() {
         let cancelled = false;
         setMemo('');
         setHistory([]);
+        setActiveTab('terminal');
+        setQueuedRun(null);
         if (!selectedId) return () => { cancelled = true; };
         shellApi.getConnectionState(selectedId)
             .then(payload => {
@@ -191,50 +195,11 @@ export default function WebshellPage() {
             .some(field => String(field).toLowerCase().includes(value)));
     }, [connections, debouncedKeyword]);
 
-    const tabs = [
-        {
-            tab: t('webshell.tabTerminal', null, '虚拟终端'),
-            itemKey: 'terminal',
-            children: selected
-                ? <TerminalTab connection={selected} canWrite={canWrite} onRecordCommand={recordCommand} />
-                : null
-        },
-        {
-            tab: t('webshell.tabFileManager', null, '文件管理'),
-            itemKey: 'files',
-            children: selected ? <FilesTab connection={selected} canWrite={canWrite} /> : null
-        },
-        {
-            tab: t('webshell.tabHistory', null, '命令历史'),
-            itemKey: 'history',
-            children: (
-                <HistoryTab
-                    history={history}
-                    onRemove={removeHistory}
-                    onClear={canWrite ? clearHistory : null}
-                    onRun={command => (selected ? recordCommand(command) : null)}
-                />
-            )
-        },
-        {
-            tab: t('webshell.tabAiSessions', null, 'AI 会话'),
-            itemKey: 'ai',
-            children: selected ? <AiTab connection={selected} /> : null
-        },
-        {
-            tab: t('webshell.tabMemo', null, '备忘录'),
-            itemKey: 'memo',
-            children: (
-                <TextArea
-                    value={memo}
-                    onChange={updateMemo}
-                    autosize={{ minRows: 10, maxRows: 20 }}
-                    placeholder={t('webshell.aiMemoPlaceholder', null, '记录关键命令、测试思路、复现步骤...')}
-                    disabled={!canWrite}
-                />
-            )
-        }
-    ];
+    const rerunFromHistory = useCallback(command => {
+        if (!selected || !canWrite) return;
+        setActiveTab('terminal');
+        setQueuedRun({ id: `${Date.now()}-${Math.random()}`, command });
+    }, [selected, canWrite]);
 
     return (
         <div className="webshell-page" id="page-webshell">
@@ -336,10 +301,44 @@ export default function WebshellPage() {
                             <Tabs
                                 key={selected.id}
                                 type="line"
-                                defaultActiveKey="terminal"
+                                activeKey={activeTab}
+                                onChange={setActiveTab}
+                                lazyRender
+                                tabPaneMotion={false}
                                 className="webshell-tabs"
-                                items={tabs}
-                            />
+                            >
+                                <Tabs.TabPane tab={t('webshell.tabTerminal', null, '虚拟终端')} itemKey="terminal">
+                                    <TerminalTab
+                                        connection={selected}
+                                        canWrite={canWrite}
+                                        onRecordCommand={recordCommand}
+                                        externalRun={queuedRun}
+                                    />
+                                </Tabs.TabPane>
+                                <Tabs.TabPane tab={t('webshell.tabFileManager', null, '文件管理')} itemKey="files">
+                                    <FilesTab connection={selected} canWrite={canWrite} />
+                                </Tabs.TabPane>
+                                <Tabs.TabPane tab={t('webshell.tabHistory', null, '命令历史')} itemKey="history">
+                                    <HistoryTab
+                                        history={history}
+                                        onRemove={removeHistory}
+                                        onClear={canWrite ? clearHistory : null}
+                                        onRun={canWrite ? rerunFromHistory : null}
+                                    />
+                                </Tabs.TabPane>
+                                <Tabs.TabPane tab={t('webshell.tabAiSessions', null, 'AI 会话')} itemKey="ai">
+                                    <AiTab connection={selected} />
+                                </Tabs.TabPane>
+                                <Tabs.TabPane tab={t('webshell.tabMemo', null, '备忘录')} itemKey="memo">
+                                    <TextArea
+                                        value={memo}
+                                        onChange={updateMemo}
+                                        autosize={{ minRows: 10, maxRows: 20 }}
+                                        placeholder={t('webshell.aiMemoPlaceholder', null, '记录关键命令、测试思路、复现步骤...')}
+                                        disabled={!canWrite}
+                                    />
+                                </Tabs.TabPane>
+                            </Tabs>
                         </div>
                     )}
                 </section>

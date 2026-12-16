@@ -76,6 +76,23 @@ export default function SessionDetail({ session, canWrite, canDelete, onChanged,
         }
     };
 
+    const kill = () => {
+        confirmAction({
+            title: t('c2.sessions.kill', null, '终止会话'),
+            content: t('c2.sessions.confirmExitSession', null, '向该会话发送退出指令？'),
+            onOk: async () => {
+                try {
+                    await c2.createSessionTask(detail.id, { task_type: 'exit', payload: {} });
+                    toastSuccess(t('c2.sessions.toastExitSent', null, '退出指令已发送'));
+                    reload({ silent: true });
+                    onChanged?.();
+                } catch (err) {
+                    toastError(err);
+                }
+            }
+        });
+    };
+
     const remove = () => {
         confirmAction({
             title: t('c2.sessions.cardDeleteSession', null, '删除会话'),
@@ -92,12 +109,7 @@ export default function SessionDetail({ session, canWrite, canDelete, onChanged,
         });
     };
 
-    const items = [
-        { tab: t('c2.sessions.terminal', null, '终端'), itemKey: 'terminal', children: <SessionTerminal session={detail} canWrite={canWrite} onTaskCreated={reload} /> },
-        { tab: t('c2.sessions.files', null, '文件'), itemKey: 'files', children: <SessionFiles session={detail} canWrite={canWrite} /> },
-        { tab: t('c2.sessions.tasks', null, '任务'), itemKey: 'tasks', children: <SessionTasks session={detail} canDelete={canDelete} onChanged={reload} /> },
-        { tab: t('c2.sessions.info', null, '信息'), itemKey: 'info', children: <SessionInfo session={detail} canWrite={canWrite} onEditNote={openNote} /> }
-    ];
+    const silentReload = () => reload({ silent: true });
 
     return (
         <div className="c2-session-detail">
@@ -117,14 +129,28 @@ export default function SessionDetail({ session, canWrite, canDelete, onChanged,
                 <Space spacing={6} wrap>
                     <Button size="small" icon={<IconRefresh />} loading={loading} onClick={() => reload()}>{t('common.refresh', null, '刷新')}</Button>
                     <Button size="small" disabled={!canWrite} onClick={openSleep}>{t('c2.sessions.btnSleep', null, 'Sleep')}</Button>
-                    <Button size="small" disabled={!canWrite} onClick={openNote}>{t('c2.sessions.noteEdit', null, '备注')}</Button>
+                    <Button size="small" disabled={!canWrite} onClick={openNote}>{t('c2.sessions.infoNote', null, '备注')}</Button>
+                    <Button size="small" type="warning" disabled={!canWrite || detail.status === 'killed'} onClick={kill}>{t('c2.sessions.kill', null, '终止会话')}</Button>
                     <Button size="small" type="danger" disabled={!canDelete} onClick={remove}>{t('c2.sessions.cardDeleteSession', null, '删除会话')}</Button>
                 </Space>
             </div>
 
             <ErrorBanner error={error} onRetry={reload} />
 
-            <Tabs type="button" activeKey={tab} onChange={setTab} items={items} />
+            <Tabs type="button" activeKey={tab} onChange={setTab} lazyRender tabPaneMotion={false} className="c2-session-tabs">
+                <Tabs.TabPane tab={t('c2.sessions.terminal', null, '终端')} itemKey="terminal">
+                    <SessionTerminal session={detail} canWrite={canWrite} onTaskCreated={silentReload} />
+                </Tabs.TabPane>
+                <Tabs.TabPane tab={t('c2.sessions.files', null, '文件')} itemKey="files">
+                    <SessionFiles session={detail} canWrite={canWrite} />
+                </Tabs.TabPane>
+                <Tabs.TabPane tab={t('c2.sessions.tasks', null, '任务')} itemKey="tasks">
+                    <SessionTasks session={detail} canDelete={canDelete} onChanged={silentReload} />
+                </Tabs.TabPane>
+                <Tabs.TabPane tab={t('c2.sessions.info', null, '信息')} itemKey="info">
+                    <SessionInfo session={detail} canWrite={canWrite} onEditNote={openNote} />
+                </Tabs.TabPane>
+            </Tabs>
 
             <Drawer
                 visible={Boolean(sleepModal)}

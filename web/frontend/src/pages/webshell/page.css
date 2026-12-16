@@ -118,6 +118,15 @@
     max-width: 640px;
 }
 
+.webshell-tabs .semi-tabs-content {
+    padding-top: 10px;
+    min-width: 0;
+}
+
+.webshell-tabs .semi-tabs-pane {
+    min-width: 0;
+}
+
 /* 终端 */
 
 .webshell-terminal {
