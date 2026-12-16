@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 	"cyberstrike-ai/internal/deepassessment"
 	"cyberstrike-ai/internal/multiagent"
 )
+
+var httpPaymentRequiredStatusPattern = regexp.MustCompile(`(?:^|[^a-z0-9])402(?:$|[^a-z0-9])`)
 
 var modelSafetyRefusalMarkers = []string{
 	"content_filter",
@@ -55,6 +58,7 @@ var modelSafetyRefusalMarkers = []string{
 var modelQuotaExhaustedMarkers = []string{
 	"insufficient_quota",
 	"insufficient quota",
+	"exceeded_current_quota",
 	"quota exceeded",
 	"exceeded your current quota",
 	"user quota",
@@ -68,19 +72,29 @@ var modelQuotaExhaustedMarkers = []string{
 	"gousagelimiterror",
 	"freeusagelimiterror",
 	"credit balance is too low",
+	"insufficient credits",
+	"insufficient_credits",
+	"out of credits",
 	"insufficient balance",
 	"insufficient_balance",
+	"balance is insufficient",
 	"payment required",
-	"http 402",
-	"status 402",
+	"arrearage",
+	"account is in good standing",
+	"accountoverdue",
 	`"code":1308`,
 	`"code": 1308`,
 	`"code":"1308"`,
 	"allowance reached",
 	"余额不足",
+	"余额已用尽",
 	"额度不足",
+	"额度已用尽",
+	"预扣费额度",
 	"配额不足",
-	"账户欠费",
+	"配额已用尽",
+	"欠费",
+	"套餐已到期",
 }
 
 // IsModelRefusalText reports whether a plain-text assistant response (returned
@@ -106,6 +120,9 @@ func IsModelRefusalOrQuotaError(err error) bool {
 		return false
 	}
 	text := strings.ToLower(err.Error())
+	if httpPaymentRequiredStatusPattern.MatchString(text) {
+		return true
+	}
 	for _, marker := range modelSafetyRefusalMarkers {
 		if strings.Contains(text, marker) {
 			return true
@@ -148,6 +165,8 @@ func isChannelAuthOrRoutingError(err error) bool {
 		"上游负载已饱和",
 		"当前分组上游",
 		"渠道不可用",
+		"令牌已过期",
+		"令牌状态不可用",
 	} {
 		if strings.Contains(text, marker) {
 			return true
